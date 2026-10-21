@@ -1,0 +1,41 @@
+/* Staff / Admin / Superadmin consoles: same brand, calmer and denser. */
+body { background: var(--paper); }
+.console { display: grid; grid-template-columns: 264px 1fr; min-height: 100vh; }
+.sidebar { background: var(--green-800); color: var(--cream); display: flex; flex-direction: column; position: sticky; top: 0; height: 100dvh; overflow-y: auto; padding: 1rem .8rem; }
+.side-brand { display: flex; align-items: center; gap: .7rem; padding: .3rem .5rem 1.1rem; border-bottom: 1px solid rgb(253 244 227 / .16); margin-bottom: .8rem; }
+.logo { border-radius: 50%; background: var(--white); } .side-brand strong { font-family: var(--font-display); font-style: italic; font-size: 1.2rem; display: block; line-height: 1.1; }
+.role-chip { display: inline-block; margin-top: .2rem; font-size: .68rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; padding: .1rem .55rem; border-radius: 999px; background: var(--amber); color: var(--ink); }
+.side-nav { display: grid; gap: .15rem; align-content: start; flex: 1; }
+.side-link { display: block; width: 100%; text-align: left; font: inherit; font-size: .93rem; color: #dfe8dc; background: none; border: 0; border-left: 3px solid transparent; padding: .55rem .8rem; border-radius: 0 10px 10px 0; text-decoration: none; cursor: pointer; transition: background-color .15s, color .15s; }
+.side-link:hover { background: rgb(253 244 227 / .1); color: var(--white); } .side-link[aria-current="page"] { background: rgb(253 244 227 / .14); border-left-color: var(--amber); color: var(--white); font-weight: 600; }
+.side-foot { border-top: 1px solid rgb(253 244 227 / .16); padding-top: .8rem; margin-top: .8rem; } .muted-light { color: #b9c9b6; word-break: break-all; margin-bottom: .5rem; }
+.console-col { min-width: 0; display: flex; flex-direction: column; }
+.topbar { display: flex; align-items: center; gap: 1rem; padding: .9rem 1.5rem; background: var(--cream); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; }
+.console-title { margin: 0; font-family: var(--font-display); font-style: italic; font-weight: 400; font-size: 1.6rem; color: var(--green-900); } .console-title:focus { outline: none; }
+.nav-toggle { display: none; } .console-main { padding: 1.5rem; max-width: 1400px; width: 100%; } .console-main:focus { outline: none; }
+.stack { display: grid; gap: 1.25rem; } .stack-sm { display: grid; gap: .6rem; margin-top: 1rem; } .lead-sm { font-size: 1.05rem; color: var(--gray-700); margin: 0; }
+.panel { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.25rem; box-shadow: var(--shadow); } .panel h2 { font-size: 1.05rem; color: var(--green-900); }
+.panel-inline { border-top: 1px dashed var(--line); margin-top: .5rem; padding-top: 1rem; } .panel-inline h3 { font-size: 1rem; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .9rem; margin-bottom: 1rem; }
+.kpi { background: var(--white); border: 1px solid var(--line); border-left: 5px solid var(--green-700); border-radius: var(--radius-sm); padding: .8rem 1rem; }
+.kpi-label { font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--gray-500); } .kpi-value { font-size: 1.6rem; font-weight: 700; color: var(--green-900); font-variant-numeric: tabular-nums; } .kpi-sub { font-size: .8rem; color: var(--gray-500); }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; } .totals { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem 2rem; padding-top: .75rem; font-size: 1.05rem; }
+.action-row { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line-soft); }
+.lines { display: grid; gap: .55rem; margin-bottom: .75rem; } .line-row { display: grid; grid-template-columns: minmax(180px, 2fr) auto minmax(120px, 1.2fr) auto; gap: .5rem; align-items: center; } .line-row-3 { grid-template-columns: minmax(160px, 2fr) minmax(100px, 1fr) minmax(120px, 1fr) auto; }
+.notes { list-style: none; padding: 0; display: grid; gap: .8rem; } .notes li { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: .8rem 1rem; }
+.audit-sum { font-size: .78rem; color: var(--gray-700); word-break: break-word; display: block; max-width: 420px; }
+.chart { width: 100%; height: auto; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius-sm); } .chart .grid { stroke: var(--line-soft); } .chart .axis { font-size: 10px; fill: var(--gray-500); }
+.chart .bar { fill: var(--green-700); } .chart .bar-gross { fill: var(--amber); } .chart-fig { margin: 0 0 1rem; }
+.gate { min-height: 100dvh; display: grid; place-items: center; padding: 1.25rem; background: radial-gradient(900px 500px at 80% 0%, var(--green-600), transparent 60%), var(--green-700); }
+.gate-card { background: var(--paper); border-radius: 20px; padding: 2rem; width: min(430px, 100%); box-shadow: var(--shadow-lg); animation: dlg-in .3s var(--ease); } .gate-card h1 { font-family: var(--font-display); font-style: italic; font-weight: 400; color: var(--green-900); font-size: 1.7rem; }
+.gate-brand { display: flex; align-items: center; gap: .8rem; margin-bottom: 1rem; } .gate-brand .logo { width: 52px; height: 52px; } .center-card { max-width: 480px; margin: 4rem auto; padding: 1rem; }
+.cart-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }
+@media (max-width: 960px) {
+  .console { grid-template-columns: 1fr; } .nav-toggle { display: inline-flex; }
+  .sidebar { position: fixed; z-index: 40; width: min(300px, 86vw); transform: translateX(-102%); transition: transform .25s var(--ease); } .sidebar.open { transform: none; box-shadow: var(--shadow-lg); }
+  .two-col { grid-template-columns: 1fr; } .line-row, .line-row-3 { grid-template-columns: 1fr 1fr; } .console-main { padding: 1rem; }
+}
+@media print {
+  .sidebar, .topbar, .toolbar, .tabs, .btn, .toasts, .skip-link { display: none !important; } .console { display: block; } .console-main { padding: 0; }
+  .table-wrap, .panel, .kpi { box-shadow: none; } body { background: #fff; }
+}

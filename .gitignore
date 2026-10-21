@@ -1,0 +1,22 @@
+# Secrets. This is the important line: .env holds the SQL Server login.
+# Never remove it, and never use `git add -f .env`.
+.env
+.env.*
+!.env.example
+
+# Installed by `npm install`, reproduced from package-lock.json. Never committed.
+node_modules/
+
+# Local noise
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/
+.idea/
+*.swp
+
+# Database backups taken before a migration
+*.bak

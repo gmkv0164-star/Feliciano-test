@@ -1,0 +1,29 @@
+{
+  "name": "felicianos-trays-coffee-bar",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ordering website and management system for Feliciano's Trays & Coffee Bar",
+  "main": "server/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "migrate": "node scripts/migrate.js",
+    "seed": "node scripts/seed.js",
+    "seed:demo": "node scripts/seed-demo-data.js",
+    "seed:team-menu": "node scripts/seed-team-menu.js",
+    "create-superadmin": "node scripts/create-superadmin.js",
+    "test": "node --test",
+    "check": "node scripts/check-syntax.js",
+    "preview": "node scripts/preview-server.js",
+    "e2e": "node e2e/customer.e2e.js && node e2e/console.e2e.js"
+  },
+  "dependencies": {
+    "argon2": "^0.41.1",
+    "mssql": "^11.0.1"
+  },
+  "devDependencies": {
+    "playwright": "^1.56.0"
+  }
+}

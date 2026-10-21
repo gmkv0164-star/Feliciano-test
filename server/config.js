@@ -1,0 +1,42 @@
+'use strict';
+const path = require('node:path');
+const bool = (v, d) => (v === undefined ? d : String(v).toLowerCase() === 'true');
+
+function loadConfig(env = process.env) {
+  const production = env.NODE_ENV === 'production';
+  const publicOrigin = (env.PUBLIC_ORIGIN || '').replace(/\/$/, '');
+  const secureCookies = production || publicOrigin.startsWith('https://');
+  const cfg = {
+    production,
+    port: Number(env.PORT || 3000),
+    publicOrigin: publicOrigin || null,
+    secureCookies,
+    trustProxy: bool(env.TRUST_PROXY, false),
+    cookieName: secureCookies ? '__Host-fts_sid' : 'fts_sid',
+    publicDir: path.join(__dirname, '..', 'public'),
+    apiRateLimit: 600,
+    // 'sql' counts rate limits in dbo.RateLimits so every instance shares one allowance;
+    // 'memory' keeps the old per-process Map. Either way the SQL limiter falls back to memory
+    // if the database cannot be reached, so this is a preference, not a single point of failure.
+    rateLimitStore: (env.RATE_LIMIT_STORE || 'sql').toLowerCase() === 'memory' ? 'memory' : 'sql',
+    identifier: { strategy: env.IDENTIFIER_STRATEGY || 'gmail_style', domain: env.IDENTIFIER_DOMAIN || 'gmail.com' },
+    mssql: {
+      server: env.MSSQL_SERVER || 'localhost',
+      port: Number(env.MSSQL_PORT || 1433),
+      database: env.MSSQL_DATABASE || 'FelicianoTrays',
+      user: env.MSSQL_USER,
+      password: env.MSSQL_PASSWORD,
+      options: { encrypt: bool(env.MSSQL_ENCRYPT, true), trustServerCertificate: bool(env.MSSQL_TRUST_SERVER_CERT, false), enableArithAbort: true },
+      pool: { max: 10, min: 0, idleTimeoutMillis: 30000 },
+    },
+  };
+  return cfg;
+}
+function assertProductionReady(cfg) {
+  const problems = [];
+  if (cfg.production && !cfg.publicOrigin) problems.push('PUBLIC_ORIGIN must be set in production.');
+  if (cfg.production && cfg.publicOrigin && !cfg.publicOrigin.startsWith('https://')) problems.push('PUBLIC_ORIGIN must use https:// in production.');
+  if (!cfg.mssql.user || !cfg.mssql.password) problems.push('MSSQL_USER and MSSQL_PASSWORD must be set.');
+  if (problems.length) throw new Error(`Invalid configuration:\n- ${problems.join('\n- ')}`);
+}
+module.exports = { loadConfig, assertProductionReady };
