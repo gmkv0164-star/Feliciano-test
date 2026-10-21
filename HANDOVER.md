@@ -48,6 +48,15 @@ copy .env.example .env     # Windows
 You must set `MSSQL_SERVER`, `MSSQL_DATABASE`, `MSSQL_USER`, `MSSQL_PASSWORD`, and
 `SUPERADMIN_NAME` / `SUPERADMIN_PASSWORD` (the password must be at least 12 characters).
 
+**`.env` is ignored by git and must stay that way.** `.gitignore` blocks it, and the first line of
+that file explains why. Your own database password goes in `.env` and nowhere else — not in a
+commit, not in a message, not in a screenshot.
+
+**This folder is a git repository with one commit in it**, made at handover. So before you change
+anything you can see exactly what you changed (`git diff`), undo it (`git restore <file>`), or work
+on a branch (`git switch -c my-change`). There is no remote; add one if you want a backup off your
+machine. If you would rather not use git at all, `rm -rf .git` and nothing else is affected.
+
 **Create an empty database** in SQL Server first — call it `FelicianoTrays` — then:
 
 ```bash
