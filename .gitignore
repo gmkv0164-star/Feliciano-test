@@ -20,3 +20,6 @@ Thumbs.db
 
 # Database backups taken before a migration
 *.bak
+
+# Uploaded website media (served through /media/:id, never from public/)
+storage/
