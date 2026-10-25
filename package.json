@@ -18,7 +18,7 @@
     "test": "node --test",
     "check": "node scripts/check-syntax.js",
     "preview": "node scripts/preview-server.js",
-    "e2e": "node e2e/customer.e2e.js && node e2e/console.e2e.js"
+    "e2e": "node e2e/customer.e2e.js && node e2e/console.e2e.js && node e2e/site.e2e.js"
   },
   "dependencies": {
     "argon2": "^0.41.1",

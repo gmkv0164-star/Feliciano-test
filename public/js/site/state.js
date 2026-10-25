@@ -1,7 +1,8 @@
 import { get, put, setCsrf } from '../core/api.js';
 import { debounce } from '../core/dom.js';
+import { defaultSite } from './content/defaultSite.js';
 
-export const state = { me: null, menu: null, site: null, cart: [], variantIndex: new Map() };
+export const state = { me: null, menu: null, site: null, doc: null, revisionId: null, cart: [], variantIndex: new Map() };
 const KEY = 'fts_cart_v1'; // stores only variant ids, quantities and notes; prices always come from the server
 
 export async function loadMenu() {
@@ -9,6 +10,21 @@ export async function loadMenu() {
   state.menu = data.categories; state.site = data.site; state.variantIndex.clear();
   for (const c of data.categories) for (const p of c.products) for (const v of p.variants) state.variantIndex.set(v.id, { category: c, product: p, variant: v });
   hydrateCart();
+}
+/**
+ * The published site document (header, footer, pages, wording, theme, checkout methods).
+ * If it cannot be fetched the site still opens with the built-in default document, so a content
+ * problem never stops people from ordering.
+ */
+export async function loadSite() {
+  try {
+    const data = await get('/api/public/site');
+    state.doc = data.document; state.revisionId = data.revisionId;
+  } catch (e) {
+    console.warn('The published site could not be loaded; showing the default site.', e);
+    state.doc = defaultSite(); state.revisionId = null;
+  }
+  return state.doc;
 }
 export async function loadMe() {
   try { const me = await get('/api/auth/session'); if (me.anonymous) { state.me = null; setCsrf(null); } else { setCsrf(me.csrfToken); state.me = me; } } catch { state.me = null; setCsrf(null); }

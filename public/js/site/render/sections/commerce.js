@@ -1,5 +1,5 @@
 // Commerce sections: pricing (display only, never feeds order pricing) and menuHighlight, which
-// draws live menu data (`env.menu`, the categories of /api/public/menu) exactly as homeView does.
+// draws live menu data (`env.menu`, the categories of /api/public/menu) exactly as the hand-written home page did.
 
 import { h, peso0 as money } from '../../../core/dom.js';
 import { productCard, fromPrice } from '../../components.js';

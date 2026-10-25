@@ -3,6 +3,9 @@ import { get, post, describeError } from '../core/api.js';
 import { toast, toastError, empty, errorBox, statusBadge } from '../core/ui.js';
 import { state } from './state.js';
 import { needCustomer } from './views.js';
+import { copyText } from './render/links.js';
+
+const cx = (key) => copyText(state.doc, key);
 
 /**
  * The weekly team order form, as a page of the site instead of a Google Form.
@@ -35,8 +38,8 @@ export async function weeklyFormView(navigate) {
   try { menu = await get('/api/public/weekly-menu'); } catch (e) { return h('div', { class: 'wrap section' }, errorBox(e)); }
   if (!menu.days.length) {
     return h('div', { class: 'wrap narrow section' },
-      h('h1', { class: 'page-title', tabindex: -1 }, 'Weekly team meals'),
-      empty('This week’s meals have not been published yet. Please check back, or call us and we will take the order directly.'));
+      h('h1', { class: 'page-title', tabindex: -1 }, cx('weekly.title')),
+      empty(cx('weekly.notPublished')));
   }
 
   const saved = readDraft();
@@ -59,7 +62,7 @@ export async function weeklyFormView(navigate) {
       ? rows.map((c) => h('li', null,
         h('span', null, `${c.dayName}: ${c.quantity} × `, h('small', null, c.name)),
         h('span', null, money(c.price * c.quantity))))
-      : [h('li', { class: 'muted' }, 'Choose a meal and a number of people for the days you want.')]));
+      : [h('li', { class: 'muted' }, cx('weekly.summaryEmpty'))]));
     const meals = rows.reduce((a, c) => a + c.quantity, 0);
     const total = rows.reduce((a, c) => a + c.price * c.quantity, 0);
     totalLine.replaceChildren(
@@ -77,7 +80,7 @@ export async function weeklyFormView(navigate) {
       return h('label', { class: 'dish-choice' }, input,
         h('span', null, h('b', null, o.ProductName), h('small', null, ` ${money(o.Price)} per head`)));
     });
-    const clear = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, 'Not this day');
+    const clear = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, cx('weekly.clearDay'));
     clear.addEventListener('click', () => {
       for (const r of radios) r.querySelector('input').checked = false;
       qty.value = ''; sync();
@@ -98,10 +101,10 @@ export async function weeklyFormView(navigate) {
     return h('section', { class: 'card day-card' },
       h('h3', null, d.dayName),
       h('div', { class: 'dish-choices' }, radios),
-      h('div', { class: 'day-qty' }, h('label', null, 'How many people', qty), clear));
+      h('div', { class: 'day-qty' }, h('label', null, cx('weekly.peopleLabel'), qty), clear));
   });
 
-  const btn = h('button', { class: 'btn btn-primary btn-lg', type: 'submit' }, 'Submit this week');
+  const btn = h('button', { class: 'btn btn-primary btn-lg', type: 'submit' }, cx('weekly.submit'));
   redraw();
 
   const form = h('form', {
@@ -113,7 +116,7 @@ export async function weeklyFormView(navigate) {
         days: [...chosen.values()].map((c) => ({ dayOfWeek: c.dayOfWeek, variantId: c.variantId, quantity: c.quantity })),
       };
       if (!body.days.length) {
-        err.textContent = 'Choose a meal and a number of people for at least one day. A week with no meals cannot be prepared.';
+        err.textContent = cx('weekly.noMealsError');
         err.hidden = false; return;
       }
       // Keep the filled week before sending them to sign in, so nobody fills it in twice.
@@ -123,60 +126,60 @@ export async function weeklyFormView(navigate) {
       try {
         const t = await post('/api/me/team-orders', body);
         try { sessionStorage.removeItem(DRAFT); } catch { /* nothing to clean up */ }
-        toast('Your week is in. We will confirm the total and payment with you.');
+        toast(cx('weekly.submitted'));
         navigate(`#/weekly/${t.TeamOrderId}`);
       } catch (ex) { err.textContent = describeError(ex); err.hidden = false; toastError(ex); } finally { btn.disabled = false; }
     },
   },
   h('div', { class: 'day-grid' }, dayCards),
-  h('h2', null, 'Where and when'),
-  field('Department or team', department, 'So we know who to hand it to on arrival.'),
-  field('Deliver to', address),
-  h('div', { class: 'two-up' }, field('Week starting', week, 'Meals are delivered on the days you chose, that week.'), field('Delivery time', time)),
-  field('Anything we should know', notes, 'Allergies, a gate code, where to leave it.'),
+  h('h2', null, cx('weekly.whereHeading')),
+  field(cx('weekly.departmentLabel'), department, cx('weekly.departmentHint')),
+  field(cx('weekly.addressLabel'), address),
+  h('div', { class: 'two-up' }, field(cx('weekly.weekLabel'), week, cx('weekly.weekHint')), field(cx('weekly.timeLabel'), time)),
+  field(cx('weekly.notesLabel'), notes, cx('weekly.notesHint')),
   err, btn);
 
   return h('div', { class: 'wrap section' },
-    h('h1', { class: 'page-title', tabindex: -1 }, 'Weekly team meals'),
-    h('p', { class: 'lead' }, 'Fill in only the days you want. Prices are per head and the total is worked out as you go — nothing is charged here.'),
+    h('h1', { class: 'page-title', tabindex: -1 }, cx('weekly.title')),
+    h('p', { class: 'lead' }, cx('weekly.lead')),
     state.me && state.me.role === 'customer'
-      ? h('p', null, h('a', { href: '#/weekly-orders' }, 'See the weeks you have already sent →'))
-      : h('p', { class: 'muted small' }, 'You can fill this in now; we will ask you to sign in when you submit, and your choices are kept.'),
+      ? h('p', null, h('a', { href: '#/weekly-orders' }, cx('weekly.seeOrders')))
+      : h('p', { class: 'muted small' }, cx('weekly.signInNote')),
     h('div', { class: 'checkout-grid' },
       form,
       h('aside', { class: 'card summary', 'aria-label': 'Week summary' },
-        h('h2', null, 'Your week'),
+        h('h2', null, cx('weekly.summaryHeading')),
         summary, totalLine,
-        h('p', { class: 'muted small' }, 'Every price is recalculated on our server when you submit. Payment is arranged with you afterwards — by cash, GCash or bank transfer — exactly as before.'))));
+        h('p', { class: 'muted small' }, cx('weekly.summaryNote')))));
 }
 
 /** The weeks this coordinator has sent, newest first. */
 export async function weeklyOrdersView(navigate, page = 1) {
-  if (state.me?.role !== 'customer') return needCustomer(navigate, 'Sign in to see your weekly orders');
+  if (state.me?.role !== 'customer') return needCustomer(navigate, cx('weekly.ordersGuardTitle'));
   const data = await get('/api/me/team-orders', { page, pageSize: 10 });
   return h('div', { class: 'wrap section' },
-    h('h1', { class: 'page-title', tabindex: -1 }, 'Your weekly orders'),
-    h('p', null, h('a', { class: 'btn btn-primary', href: '#/weekly' }, 'Send another week')),
+    h('h1', { class: 'page-title', tabindex: -1 }, cx('weekly.ordersTitle')),
+    h('p', null, h('a', { class: 'btn btn-primary', href: '#/weekly' }, cx('weekly.ordersSendAnother'))),
     data.rows.length ? h('ul', { class: 'order-list' }, data.rows.map((t) => h('li', null,
       h('a', { href: `#/weekly/${t.TeamOrderId}` },
         h('div', null, h('strong', null, `Week of ${fmtDate(t.WeekStartsOn)}`), ' ', teamBadge(t.Status)),
         h('div', { class: 'muted small' }, `${num(t.Days)} day(s) · delivered ${t.DeliveryTime} · ${money(t.WeekTotal)}`)))))
-      : empty('You have not sent a weekly order yet.'));
+      : empty(cx('weekly.ordersEmpty')));
 }
 
 export async function weeklyOrderView(navigate, id) {
-  if (state.me?.role !== 'customer') return needCustomer(navigate, 'Sign in to see your weekly order');
+  if (state.me?.role !== 'customer') return needCustomer(navigate, cx('weekly.orderGuardTitle'));
   const t = await get(`/api/me/team-orders/${id}`);
-  const repeat = h('button', { class: 'btn btn-ghost', type: 'button' }, 'Repeat on another week');
-  const when = h('input', { type: 'date', 'aria-label': 'Week starting', min: new Date().toISOString().slice(0, 10) });
+  const repeat = h('button', { class: 'btn btn-ghost', type: 'button' }, cx('weekly.repeatButton'));
+  const when = h('input', { type: 'date', 'aria-label': cx('weekly.weekLabel'), min: new Date().toISOString().slice(0, 10) });
   const err = h('div', { class: 'alert alert-error', role: 'alert', hidden: true });
   repeat.addEventListener('click', async () => {
     err.hidden = true;
-    if (!when.value) { err.textContent = 'Choose the week it should start.'; err.hidden = false; return; }
+    if (!when.value) { err.textContent = cx('weekly.repeatChoose'); err.hidden = false; return; }
     repeat.disabled = true;
     try {
       const n = await post(`/api/me/team-orders/${id}/repeat`, { weekStartsOn: when.value });
-      toast('Sent again for that week.');
+      toast(cx('weekly.repeatDone'));
       navigate(`#/weekly/${n.TeamOrderId}`);
     } catch (e) { err.textContent = describeError(e); err.hidden = false; } finally { repeat.disabled = false; }
   });
@@ -186,7 +189,7 @@ export async function weeklyOrderView(navigate, id) {
     h('p', null, teamBadge(t.Status), ' ',
       h('span', { class: 'muted small' }, `Sent ${fmtDateTime(t.SubmittedAt)}`)),
     t.Status === 'Submitted'
-      ? h('div', { class: 'alert alert-info' }, 'We have your week. We will message you to confirm the total and arrange payment, and your meals move to confirmed once that is done.')
+      ? h('div', { class: 'alert alert-info' }, cx('weekly.orderSubmittedNote'))
       : null,
     h('ul', { class: 'sum-list' }, t.days.map((d) => h('li', null,
       h('span', null, `${d.DayName}: ${d.Quantity} × `, h('small', null, d.ProductName),
@@ -194,16 +197,16 @@ export async function weeklyOrderView(navigate, id) {
       h('span', null, money(d.Total ?? 0))))),
     h('div', { class: 'cart-total' }, h('span', null, `${num(t.Meals)} meals`), h('strong', null, money(t.WeekTotal))),
     h('dl', { class: 'dl' },
-      h('dt', null, 'Deliver to'), h('dd', null, t.DeliveryAddress),
-      h('dt', null, 'Delivery time'), h('dd', null, t.DeliveryTime),
-      h('dt', null, 'Department'), h('dd', null, t.Department || '—'),
-      h('dt', null, 'Payment'), h('dd', null, t.PaymentMethod || 'Arranged with you after we confirm')),
+      h('dt', null, cx('weekly.orderAddressLabel')), h('dd', null, t.DeliveryAddress),
+      h('dt', null, cx('weekly.orderTimeLabel')), h('dd', null, t.DeliveryTime),
+      h('dt', null, cx('weekly.orderDepartmentLabel')), h('dd', null, t.Department || '—'),
+      h('dt', null, cx('weekly.orderPaymentLabel')), h('dd', null, t.PaymentMethod || cx('weekly.orderPaymentFallback'))),
     h('section', { class: 'card' },
-      h('h2', null, 'Need the same again?'),
-      h('p', { class: 'muted small' }, 'We send one week at a time, so you can correct the headcount before each one — it always changes.'),
+      h('h2', null, cx('weekly.repeatHeading')),
+      h('p', { class: 'muted small' }, cx('weekly.repeatNote')),
       err,
-      h('div', { class: 'two-up' }, h('div', { class: 'field' }, h('label', null, 'Week starting'), when), h('div', { class: 'field' }, h('label', null, ' '), repeat))),
-    h('p', null, h('a', { href: '#/weekly-orders' }, '← All your weekly orders')));
+      h('div', { class: 'two-up' }, h('div', { class: 'field' }, h('label', null, cx('weekly.weekLabel')), when), h('div', { class: 'field' }, h('label', null, ' '), repeat))),
+    h('p', null, h('a', { href: '#/weekly-orders' }, cx('weekly.orderBack'))));
 }
 
 function readDraft() {

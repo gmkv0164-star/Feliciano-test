@@ -1,8 +1,6 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 
 const load = () => import('../public/js/site/content/index.js');
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -27,11 +25,10 @@ test('default site has no warnings', async () => {
 
 test("default home copy matches today's homepage", async () => {
   const C = await load();
-  const views = fs.readFileSync(path.join(__dirname, '..', 'public/js/site/views.js'), 'utf8');
-  const plainViews = views.replace(/\\u([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  // The hand-written homeView these strings were once checked against was removed when the public
+  // site switched to the published document (task 9); the strings below are the text it showed.
   const json = JSON.stringify(C.defaultSite());
   for (const s of ['Good Foods!', 'Great Moments!', 'How ordering works', 'What are you feeding?', 'Crowd-pleasing trays', 'Find us']) {
-    assert.ok(plainViews.includes(s), `views.js has ${s}`);
     assert.ok(json.includes(s), `default site has ${s}`);
   }
   for (const s of [
@@ -42,10 +39,8 @@ test("default home copy matches today's homepage", async () => {
     'We confirm and cook', 'We confirm your order and price with you, cook fresh, pack and deliver.',
     'Plates and utensils', 'Order ahead:',
   ]) {
-    assert.ok(plainViews.includes(s), `views.js has ${s}`);
     assert.ok(json.includes(s), `default site has ${s}`);
   }
-  assert.ok(views.includes(' are free with every tray.') && views.includes('at least ${state.site.minLeadHours} hours before delivery.'));
   const band = home(C.defaultSite()).sections[1].settings.items;
   assert.equal(band[0].text, 'are free with every tray.');
   assert.equal(band[1].text, 'at least {minLeadHours} hours before delivery.');

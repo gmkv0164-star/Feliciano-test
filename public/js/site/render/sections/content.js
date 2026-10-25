@@ -1,6 +1,6 @@
 // Content sections: hero, banner, richText, cards, cta, announcement, contact, steps, infoBand, faq.
 // The hero, info band, steps and contact sections reproduce today's home page markup exactly
-// (public/js/site/views.js homeView and contactBlock).
+// (the hand-written homeView and contactBlock that this renderer replaced).
 
 import { h } from '../../../core/dom.js';
 import { telHref } from '../links.js';
