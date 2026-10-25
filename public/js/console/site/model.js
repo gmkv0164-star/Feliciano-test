@@ -1,7 +1,7 @@
 // The editor's document model. Pure ES module, no DOM: a versioned site document plus undo/redo,
 // structural operations and dirty tracking. Every public operation is one undo step (except `set`
 // on the same path inside COALESCE_MS, which merges), fires `onChange(doc)` and leaves a document
-// that the content validator accepts. A failed operation throws and leaves the document untouched.
+// that the content validator accepts. `doc` and `page()` return the live objects: callers must not mutate them. A failed operation throws and leaves the document untouched.
 
 import {
   SECTION_TYPES, SYSTEM_PAGES, LIMITS, RESERVED_SLUGS, SLUG_RE, ID_RE, newId, settingsSpec,
@@ -219,6 +219,7 @@ export function createEditor(document, { onChange, now = () => Date.now() } = {}
       return change(() => {
         const page = pageOf(pageId);
         const s = page.sections[find(page.sections, sectionId, 'Section')];
+        if (FIXED_TYPES.has(s.type)) throw new Error('This section is part of a system page.');
         s.hidden = !s.hidden;
       });
     },

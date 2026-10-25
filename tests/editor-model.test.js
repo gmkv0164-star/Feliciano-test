@@ -280,3 +280,33 @@ test('every operation result passes validateDocument', async () => {
   ed.undo(); await check('undo');
   ed.redo(); await check('redo');
 });
+
+test('toggleHidden refuses fixed system sections and leaves history untouched', async () => {
+  const { ed } = await make();
+  const sid = ed.page('pgmenu01').sections[0].id;
+  assert.throws(() => ed.toggleHidden('pgmenu01', sid), (e) => e.message === 'This section is part of a system page.');
+  assert.equal(ed.page('pgmenu01').sections[0].hidden, false);
+  assert.equal(ed.canUndo, false);
+});
+
+test('a failed op leaves document and history untouched', async () => {
+  const { ed, changes } = await make();
+  ed.set('settings.siteName', 'X');
+  const before = JSON.stringify(ed.doc);
+  const n = changes.length;
+  assert.throws(() => ed.addPage({ title: 'A', slug: 'menu' }));
+  assert.equal(JSON.stringify(ed.doc), before);
+  assert.equal(changes.length, n);
+  ed.undo();
+  assert.notEqual(ed.doc.settings.siteName, 'X');
+  assert.equal(ed.canUndo, false);
+});
+
+test('the sections-per-page limit is refused', async () => {
+  const { ed } = await make();
+  const id = ed.addPage({ title: 'Long', slug: 'long' });
+  for (let i = 0; i < 40; i++) ed.insertSection(id, i, 'richText');
+  assert.throws(() => ed.insertSection(id, 0, 'richText'), /at most 40/);
+  assert.throws(() => ed.duplicateSection(id, ed.page(id).sections[0].id), /at most 40/);
+  assert.equal(ed.page(id).sections.length, 40);
+});
