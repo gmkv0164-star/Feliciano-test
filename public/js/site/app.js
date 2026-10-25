@@ -120,7 +120,7 @@ async function route() {
     else if (seg[0] === 'p') { page = seg[1] ? contentPage(seg[1]) : null; view = page ? docView(page) : notFound(); if (!page) title = 'Page not found'; }
     else if (seg[0] === 'menu') await sys('menu', () => menuView(seg[1]), cx('menu.title'));
     else if (seg[0] === 'login') { if (state.me) { navigate(state.me.role === 'customer' ? '#/orders' : '#/'); return; } view = loginView(navigate, afterAuth); title = cx('login.title'); }
-    else if (seg[0] === 'register') { view = registerView(navigate, afterAuth); title = 'Create account'; }
+    else if (seg[0] === 'register') { view = registerView(navigate, afterAuth); title = cx('register.submit'); }
     // The weekly order form is public: the menu can be read and the week filled in before
     // signing in. The two views behind it are the coordinator's own weeks, so they are not.
     else if (seg[0] === 'weekly' && seg[1]) { view = await weeklyOrderView(navigate, seg[1]); title = 'Weekly order'; }

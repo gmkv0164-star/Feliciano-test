@@ -14,6 +14,8 @@ const TAGLINE = 'Catering · Food Packs · Food Trays · Grazing Table · Coffee
 
 const style = (more = {}) => ({ background: 'none', align: 'left', spacing: 'medium', width: 'normal', tone: 'light', ...more });
 const seo = (title) => ({ title, description: '', image: null, noindex: false });
+/** Today's checkout select order (the registry's PAYMENT_METHODS is an allowlist, not a display order). */
+const CHECKOUT_ORDER = ['Cash on Delivery', 'GCash', 'Bank Transfer', 'Cash'];
 
 function homeSections() {
   return [
@@ -55,10 +57,10 @@ function homeSections() {
   ];
 }
 
-function systemPage(key, id, title) {
+function systemPage(key, id, title, seoTitle = title) {
   const fixed = SYSTEM_PAGES[key].fixed;
   return {
-    id, slug: SYSTEM_PAGES[key].slug, title, kind: 'system', systemKey: key, status: 'published', seo: seo(title),
+    id, slug: SYSTEM_PAGES[key].slug, title, kind: 'system', systemKey: key, status: 'published', seo: seo(seoTitle),
     sections: key === 'home' ? homeSections() : [{ id: FIXED_IDS[key], type: fixed, hidden: false, settings: SECTION_TYPES[fixed].defaults(), style: style({ tone: 'light' }) }],
   };
 }
@@ -91,13 +93,14 @@ export function defaultSite() {
     pages: [
       systemPage('home', IDS.pageHome, 'Home'),
       systemPage('menu', IDS.pageMenu, 'Menu'),
-      systemPage('weekly', IDS.pageWeekly, 'Weekly meals'),
+      // The tab has always read "Weekly team meals"; the nav label stays "Weekly meals".
+      systemPage('weekly', IDS.pageWeekly, 'Weekly meals', 'Weekly team meals'),
       systemPage('checkout', IDS.pageCheckout, 'Checkout'),
       systemPage('account', IDS.pageAccount, 'Your account'),
     ],
     copy: {},
     checkout: {
-      methods: PAYMENT_METHODS.map((method) => ({ method, enabled: true, instructions: '' })),
+      methods: CHECKOUT_ORDER.filter((m) => PAYMENT_METHODS.includes(m)).map((method) => ({ method, enabled: true, instructions: '' })),
       note: 'Payment is arranged with you when we confirm. Nothing is charged online.',
     },
   };

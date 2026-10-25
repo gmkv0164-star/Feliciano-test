@@ -27,6 +27,17 @@ const XSS = '<img src=x onerror="window.__xss=1">';
   assert.equal(await page.title(), "Feliciano's Trays & Coffee Bar");
   await shot('site_home');
 
+  // ---- Tab titles match the site of before ----
+  // The preview server has no weekly menu (its /api/public/weekly-menu answers 500), so this check
+  // serves an empty week: only the page title is under test here.
+  await page.route('**/api/public/weekly-menu', (r) => r.fulfill({ json: { days: [] } }));
+  for (const [hash, title] of [['#/menu', "Menu · Feliciano's"], ['#/weekly', "Weekly team meals · Feliciano's"]]) {
+    await page.goto(`${BASE}/${hash}`, { waitUntil: 'networkidle' });
+    await page.waitForFunction((t) => document.title === t, title, { timeout: 5000 }).catch(() => {});
+    assert.equal(await page.title(), title, `title of ${hash}`);
+  }
+  await page.unroute('**/api/public/weekly-menu');
+
   // ---- Unknown content page ----
   await page.goto(`${BASE}/#/p/does-not-exist`, { waitUntil: 'networkidle' });
   await page.waitForSelector('h1:has-text("Page not found")');
@@ -43,6 +54,8 @@ const XSS = '<img src=x onerror="window.__xss=1">';
   await page.waitForSelector('h1:has-text("Checkout")');
   const methods = await page.locator('form select option:not([value=""])').allInnerTexts();
   assert.equal(methods.length, 4, `four payment methods (got ${methods.join(', ')})`);
+  assert.deepEqual(methods.map((m) => m.trim()), ['Cash on Delivery', 'GCash', 'Bank Transfer', 'Cash'], 'checkout option order');
+  assert.equal(await page.locator('form select').filter({ has: page.locator('option[value="Cash"]') }).inputValue(), 'Cash on Delivery', 'Cash on Delivery is pre-selected');
   await shot('site_checkout');
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.waitForSelector('a:has-text("Sign in")');
@@ -65,17 +78,21 @@ const XSS = '<img src=x onerror="window.__xss=1">';
   }
   const hero = (doc) => doc.pages.find((p) => p.systemKey === 'home').sections.find((s) => s.type === 'hero');
   let originalLead;
-  await publishWith((doc) => { originalLead = hero(doc).settings.lead; hero(doc).settings.lead = XSS; });
-  await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
-  await page.reload({ waitUntil: 'networkidle' });
-  await page.waitForSelector('.hero .lead');
-  assert.equal((await page.locator('.hero .lead').innerText()).trim(), XSS, 'the lead shows the text literally');
-  assert.equal(await page.locator('.hero img[src="x"]').count(), 0, 'no image element was created');
-  await page.waitForTimeout(300);
-  assert.equal(await page.evaluate(() => typeof window.__xss), 'undefined', 'window.__xss stays undefined');
-  await shot('site_xss');
-  await publishWith((doc) => { hero(doc).settings.lead = originalLead; });
-  await api.close();
+  try {
+    await publishWith((doc) => { originalLead = hero(doc).settings.lead; hero(doc).settings.lead = XSS; });
+    await page.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForSelector('.hero .lead');
+    assert.equal((await page.locator('.hero .lead').innerText()).trim(), XSS, 'the lead shows the text literally');
+    assert.equal(await page.locator('.hero img[src="x"]').count(), 0, 'no image element was created');
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => typeof window.__xss), 'undefined', 'window.__xss stays undefined');
+    await shot('site_xss');
+  } finally {
+    // Never leave the test text published, even when an assertion above failed.
+    if (originalLead !== undefined && originalLead !== XSS) await publishWith((doc) => { hero(doc).settings.lead = originalLead; });
+    await api.close();
+  }
 
   // The lead image "x" may 404 if it were ever created; it was not, so there must be no errors at all.
   assert.deepEqual(errors, [], `console errors / CSP violations:\n${errors.join('\n')}`);
