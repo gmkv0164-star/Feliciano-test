@@ -28,6 +28,8 @@ const { ReportService } = require('./services/reportService');
 const { SupplierSyncService } = require('./services/supplierSyncService');
 const { WeeklyMenuService } = require('./services/weeklyMenuService');
 const { TeamOrderService } = require('./services/teamOrderService');
+const { SiteService } = require('./services/siteService');
+const { siteRepo } = require('./repositories/siteRepo');
 
 function buildContainer(config) {
   const hasher = new Argon2Hasher();
@@ -65,6 +67,7 @@ function buildContainer(config) {
     purchasing: new PurchasingService({ db, recipes: recipeRepo, lots: lotRepo, audit }),
     team,
     weeklyMenu: new WeeklyMenuService({ db, audit }),
+    site: new SiteService({ db, repo: siteRepo, audit }),
     portal: new CustomerPortalService({ db, customers, orderService: orders, team }),
     reports: new ReportService({ db, recipeService: recipes, settings }),
     supplierSync: new SupplierSyncService({ db, recipes: recipeRepo, settings, audit }),

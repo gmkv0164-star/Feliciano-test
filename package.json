@@ -13,6 +13,7 @@
     "seed": "node scripts/seed.js",
     "seed:demo": "node scripts/seed-demo-data.js",
     "seed:team-menu": "node scripts/seed-team-menu.js",
+    "seed:site": "node scripts/seed-site.js",
     "create-superadmin": "node scripts/create-superadmin.js",
     "test": "node --test",
     "check": "node scripts/check-syntax.js",

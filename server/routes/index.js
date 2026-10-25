@@ -173,6 +173,20 @@ function buildRoutes(s) {
   add('PUT', '/api/m/settings/:key', R('settings', 'update'), (ctx) => s.settings.set(ctx.actor, ctx.params.key, ctx.body, ctx.ip));
   add('GET', '/api/m/audit', R('audit', 'view'), (ctx) => s.audit.list({ q: (ctx.query.q || '').slice(0, 80) || undefined, action: (ctx.query.action || '').slice(0, 40) || undefined, page: Math.max(1, parseInt(ctx.query.page, 10) || 1), pageSize: Math.min(100, Math.max(1, parseInt(ctx.query.pageSize, 10) || 25)) }));
 
+  // Website (superadmin only). Literal paths come before ':id', and all of it before the generic block below.
+  // The published site is public: it is the one document visitors see, never the draft.
+  add('GET', '/api/public/site', 'public', () => s.site.publicSite());
+  add('GET', '/api/m/site/draft', R('site', 'view'), () => s.site.getDraft());
+  add('PUT', '/api/m/site/draft', R('site', 'update'), (ctx) => s.site.saveDraft(ctx.actor, ctx.body, ctx.ip));
+  add('POST', '/api/m/site/draft/discard', R('site', 'update'), (ctx) => s.site.discardDraft(ctx.actor, ctx.body, ctx.ip));
+  add('GET', '/api/m/site/validate', R('site', 'view'), () => s.site.validateDraft());
+  add('GET', '/api/m/site/changes', R('site', 'view'), () => s.site.changes());
+  add('POST', '/api/m/site/publish', R('site', 'update'), (ctx) => s.site.publish(ctx.actor, ctx.body, ctx.ip));
+  add('GET', '/api/m/site/revisions', R('siteRevisions', 'view'), (ctx) => s.site.listRevisions({ page: parseInt(ctx.query.page, 10) || 1, pageSize: parseInt(ctx.query.pageSize, 10) || 25 }));
+  add('GET', '/api/m/site/revisions/:id/compare', R('siteRevisions', 'view'), (ctx) => s.site.compare(ctx.params.id, typeof ctx.query.to === 'string' && ctx.query.to ? ctx.query.to : 'current'));
+  add('POST', '/api/m/site/revisions/:id/restore', R('siteRevisions', 'update'), (ctx) => s.site.restore(ctx.actor, ctx.params.id, ctx.body, ctx.ip));
+  add('GET', '/api/m/site/revisions/:id', R('siteRevisions', 'view'), (ctx) => s.site.getRevision(ctx.params.id));
+
   // Generic CRUD for the simple modules (registered last so specific routes win)
   const own = (name) => (Object.hasOwn(resources, name) ? resources[name] : undefined);
   const permOf = (params) => { const d = own(params.resource); return d ? d.perm : String(params.resource); };

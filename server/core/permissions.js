@@ -16,6 +16,8 @@ const ALL_RESOURCES = Object.freeze([
   'weeklyMenu', 'teamOrders',
   'suppliers', 'supplierIngredients', 'customers', 'expenses', 'reports',
   'accounts', 'settings', 'audit',
+  // Website management. Only the superadmin holds these: nothing grants them to another role.
+  'site', 'siteRevisions', 'media',
 ]);
 
 const staff = {
