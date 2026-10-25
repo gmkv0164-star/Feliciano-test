@@ -137,8 +137,24 @@ class SiteService {
     const refs = c.collectMediaRefs(doc);
     const live = new Set((await this.repo.mediaStatus(this.db, refs)).filter((m) => !m.ArchivedAt).map((m) => m.MediaId));
 
-    const pages = (doc.pages || []).filter((page) => page.status === 'published');
+    // Hidden content never reaches visitors: unpublished pages and hidden sections go, and so do
+    // navigation entries that would point at them.
+    const pages = (doc.pages || []).filter((page) => page.status === 'published')
+      .map((page) => ({ ...page, sections: (page.sections || []).filter((s) => s.hidden !== true) }));
+    const livePages = new Set(pages.map((page) => page.id));
+    const liveSections = new Set(pages.flatMap((page) => page.sections.map((s) => s.id)));
+    const reachable = (link) => !isPlain(link)
+      || (link.kind === 'page' ? livePages.has(link.pageId) : link.kind === 'anchor' ? liveSections.has(link.sectionId) : true);
+    const pruneItems = (items) => (Array.isArray(items) ? items : [])
+      .filter((item) => isPlain(item) && reachable(item.link))
+      .map((item) => (Array.isArray(item.children) ? { ...item, children: pruneItems(item.children) } : item));
     doc.pages = pages;
+    if (isPlain(doc.navigation)) {
+      doc.navigation.header = pruneItems(doc.navigation.header);
+      if (isPlain(doc.navigation.footer) && Array.isArray(doc.navigation.footer.columns)) {
+        doc.navigation.footer.columns = doc.navigation.footer.columns.map((col) => ({ ...col, links: pruneItems(col.links) }));
+      }
+    }
     if (doc.settings && !pages.some((page) => page.id === doc.settings.homepageId)) {
       const home = pages.find((page) => page.systemKey === 'home') || pages[0];
       if (home) doc.settings.homepageId = home.id;

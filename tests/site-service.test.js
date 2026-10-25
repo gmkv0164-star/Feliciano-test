@@ -224,3 +224,47 @@ test('siteRepo SQL binds every value and locks with a literal hint', () => {
   assert.match(src, /WITH \(UPDLOCK, HOLDLOCK\)/);
   for (const m of src.matchAll(/`([^`]*)`/g)) assert.doesNotMatch(m[1], /\$\{/, 'no interpolation in siteRepo SQL');
 });
+
+test('publicSite removes hidden sections and their text', async () => {
+  const w = world();
+  await w.site.ensureInitialized();
+  const { defaultSite } = await loadContent();
+  const doc = defaultSite();
+  doc.pages[0].sections.push({ id: 'secsecr1', type: 'banner', hidden: true, settings: { heading: 'Secret launch zq7x', text: '' }, style: { background: 'none', align: 'left', spacing: 'medium', width: 'normal', tone: 'light' } });
+  await publishDirect(w, doc);
+  const text = JSON.stringify(await w.site.publicSite());
+  assert.ok(!text.includes('secsecr1'));
+  assert.ok(!text.includes('Secret launch zq7x'));
+});
+
+test('publicSite prunes navigation that targets removed pages or sections', async () => {
+  const w = world();
+  await w.site.ensureInitialized();
+  const { defaultSite } = await loadContent();
+  const doc = defaultSite();
+  const seo = { title: '', description: '', image: null, noindex: false };
+  doc.pages.push({ id: 'pgabout1', slug: 'about', title: 'About', kind: 'content', status: 'hidden', seo, sections: [] });
+  doc.pages.push({ id: 'pgteam01', slug: 'team', title: 'Team', kind: 'content', status: 'published', seo, sections: [] });
+  doc.pages[0].sections.find((s) => s.id === 'secstep1').hidden = true;
+  doc.navigation.header.push({ id: 'nvabout1', label: 'About', link: { kind: 'page', pageId: 'pgabout1' } });
+  doc.navigation.header.push({
+    id: 'nvmore01', label: 'More', link: { kind: 'page', pageId: 'pgteam01' },
+    children: [{ id: 'nvabout2', label: 'About us', link: { kind: 'page', pageId: 'pgabout1' } }, { id: 'nvteam01', label: 'Team', link: { kind: 'page', pageId: 'pgteam01' } }],
+  });
+  doc.navigation.footer.columns.push({ id: 'colinfo1', heading: 'Info', links: [
+    { id: 'nvabout3', label: 'About', link: { kind: 'page', pageId: 'pgabout1' } },
+    { id: 'nvhow002', label: 'How', link: { kind: 'anchor', sectionId: 'secstep1' } },
+    { id: 'nvteam02', label: 'Team', link: { kind: 'page', pageId: 'pgteam01' } },
+  ] });
+  await publishDirect(w, doc);
+  const nav = (await w.site.publicSite()).document.navigation;
+  assert.deepEqual(nav.header.map((n) => n.id), ['nvmenu01', 'nvweek01', 'nvcont01', 'nvmore01']);
+  assert.deepEqual(nav.header[3].children.map((n) => n.id), ['nvteam01']);
+  assert.deepEqual(nav.footer.columns[0].links.map((n) => n.id), ['nvteam02']);
+});
+
+test('memory db refuses nested transactions instead of hanging', async () => {
+  const w = world();
+  await assert.rejects(w.db.tx(async () => w.db.tx(async () => 1)), /Nested transactions are not supported by the memory database\./);
+  assert.equal(await w.db.tx(async () => 2), 2);
+});

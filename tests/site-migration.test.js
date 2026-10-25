@@ -50,3 +50,8 @@ test('007 self-check counts missing objects instead of accumulating', () => {
   assert.match(sql, /SELECT @missing = COUNT\(\*\)[\s\S]*?AS t\(n\)\s+WHERE OBJECT_ID\(n\) IS NULL;/);
   assert.doesNotMatch(sql, /@missing = @missing \+/);
 });
+
+test('007 refuses databases below compatibility level 130 (OPENJSON)', () => {
+  assert.match(sql, /IF \(SELECT compatibility_level FROM sys\.databases WHERE name = DB_NAME\(\)\) < 130\s+THROW 51012,/);
+  assert.ok(sql.indexOf('THROW 51012') < sql.indexOf('CREATE TABLE'), 'guard runs before any table is created');
+});

@@ -5,6 +5,13 @@
 -- scripts/migrate.js splits on GO lines and runs every batch in one transaction.
 
 -------------------------------------------------------------------------------
+-- 0. The site repository reads id lists with OPENJSON, which needs compatibility level 130+
+-------------------------------------------------------------------------------
+IF (SELECT compatibility_level FROM sys.databases WHERE name = DB_NAME()) < 130
+  THROW 51012, 'Migration 007 aborted: the database compatibility level must be 130 or higher (SQL Server 2016+) for OPENJSON.', 1;
+GO
+
+-------------------------------------------------------------------------------
 -- 1. Revisions (immutable history of everything ever published)
 -------------------------------------------------------------------------------
 CREATE TABLE dbo.SiteRevisions (

@@ -3,6 +3,7 @@
 // It keeps the same method names, arguments and return values as the SQL repository, and models
 // the parts of the schema the service relies on: the Id = 1 keys, the optimistic version check,
 // VersionNo = max + 1, ISJSON checks, the media usage scope rule and immutable revision rows.
+const { AsyncLocalStorage } = require('node:async_hooks');
 const { conflict } = require('../core/errors');
 
 const clone = (v) => (v === undefined ? undefined : structuredClone(v));
@@ -100,14 +101,18 @@ function createMemorySiteRepo() {
 function createMemoryDb(...participants) {
   let queue = Promise.resolve();
   const exec = { memory: true };
+  // Marks the async context of a running transaction, so a tx() started inside it fails instead of
+  // waiting forever behind itself in the queue. Unrelated concurrent callers still queue normally.
+  const inside = new AsyncLocalStorage();
   async function run(fn) {
     const saved = participants.map((x) => x.snapshot());
-    try { return await fn(exec); }
+    try { return await inside.run(true, () => fn(exec)); }
     catch (e) { participants.forEach((x, i) => x.restore(saved[i])); throw e; }
   }
   return {
     exec,
     tx(fn) {
+      if (inside.getStore()) return Promise.reject(new Error('Nested transactions are not supported by the memory database.'));
       const result = queue.then(() => run(fn));
       queue = result.catch(() => {});
       return result;
