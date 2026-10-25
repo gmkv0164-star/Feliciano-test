@@ -268,3 +268,54 @@ test('memory db refuses nested transactions instead of hanging', async () => {
   await assert.rejects(w.db.tx(async () => w.db.tx(async () => 1)), /Nested transactions are not supported by the memory database\./);
   assert.equal(await w.db.tx(async () => 2), 2);
 });
+
+// ---------- Checkout honours the payment methods that are switched off ----------
+const { CustomerPortalService } = require('../server/services/customerPortalService');
+const { OrderService } = require('../server/services/orderService');
+
+async function checkoutWorld(offMethods = []) {
+  const w = world();
+  await w.site.ensureInitialized(actor);
+  const doc = JSON.parse((await w.repo.getRevision(null, await w.repo.getPointer(null, {}))).DocumentJson);
+  doc.checkout.methods = doc.checkout.methods.map((m) => (offMethods.includes(m.method) ? { ...m, enabled: false } : m));
+  await publishDirect(w, doc);
+  const placed = [];
+  const orderService = { placeOnline: async (a, c, input) => { placed.push(input); return { OrderId: 1 }; } };
+  const portal = new CustomerPortalService({ db: {}, customers: { findByAccountId: async () => ({ CustomerId: 5 }) }, orderService, team: {}, site: w.site });
+  return { w, portal, placed };
+}
+
+test('customer cannot use a switched-off method', async () => {
+  const { portal, placed } = await checkoutWorld(['GCash']);
+  await assert.rejects(portal.placeOrder({ AccountId: 9 }, { paymentMethod: 'GCash', items: [] }, 'ip'), (e) => {
+    assert.equal(e.status, 400);
+    assert.equal(e.details?.paymentMethod ?? e.fields?.paymentMethod, 'This payment method is not offered right now.');
+    return true;
+  });
+  assert.equal(placed.length, 0, 'orderService is never reached');
+  await portal.placeOrder({ AccountId: 9 }, { paymentMethod: 'Cash', items: [] }, 'ip');
+  assert.equal(placed.length, 1);
+});
+
+test('a method missing from the published list is refused; non-string values fall through to order validation', async () => {
+  const { w, portal, placed } = await checkoutWorld();
+  const doc = JSON.parse((await w.repo.getRevision(null, await w.repo.getPointer(null, {}))).DocumentJson);
+  doc.checkout.methods = doc.checkout.methods.filter((m) => m.method !== 'Bank Transfer');
+  await publishDirect(w, doc);
+  await rejects(portal.placeOrder({ AccountId: 9 }, { paymentMethod: 'Bank Transfer', items: [] }, 'ip'), 400);
+  assert.equal(placed.length, 0);
+  await rejects(portal.placeOrder({ AccountId: 9 }, { paymentMethod: 'Bitcoin', items: [] }, 'ip'), 400); // not listed
+  await portal.placeOrder({ AccountId: 9 }, { paymentMethod: 7 }, 'ip'); // non-strings are left to order validation
+  await portal.placeOrder({ AccountId: 9 }, null, 'ip');
+  assert.equal(placed.length, 2);
+});
+
+test('admin manual order with the same method still works', async () => {
+  await checkoutWorld(['GCash']); // GCash is off on the site
+  const inserted = [];
+  const t = { one: async () => ({ x: 1 }), query: async (sql) => (/FROM dbo\.ProductVariants v/.test(sql) ? [{ VariantId: 1, Label: '20 Pax', Pax: 20, Price: '2520.00', ProductId: 10, ProductName: 'Teriyaki Chicken', MinQuantity: 1 }] : []) };
+  const orders = { insert: async (_, o) => { inserted.push(o); return { OrderId: 1, OrderNo: 'FTC-1' }; }, detail: async () => ({ OrderId: 1 }) };
+  const svc = new OrderService({ db: { tx: async (fn) => fn(t) }, orders, inventory: {}, settings: { getInt: async () => 24, getDecimal: async () => 14 }, audit: { record: async () => {} } });
+  await svc.placeManual({ AccountId: 1, Role: 'admin' }, { deliveryAt: new Date(Date.now() + 3 * 86400000).toISOString(), deliveryAddress: '12 President St, Novaliches', customerId: 5, paymentMethod: 'GCash', items: [{ variantId: 1, quantity: 1 }] });
+  assert.equal(inserted[0].paymentMethod, 'GCash');
+});

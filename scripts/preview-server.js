@@ -94,7 +94,7 @@ const services = {
     getCart: async () => ({ items: [] }), saveCart: async () => ({ items: [] }),
     orders: async (a, q) => { const rows = orders.filter((o) => o.CustomerId === 1).map(withTotals); return page(rows, q); },
     order: async (a, id) => { const o = orders.find((x) => x.OrderId === Number(id) && x.CustomerId === 1); if (!o) throw notFound(); return withTotals(o); },
-    placeOrder: async (a, body) => { const items = mkItems(body.items.map((i) => { const { p, v } = variantIndex.get(i.variantId); return [p.name, v.label, i.quantity, i.customization]; })); const o = { OrderId: ++orderSeq, OrderNo: `FTC-${String(orderSeq).padStart(4, '0')}`, CustomerId: 1, CustomerName: 'Ana Reyes', CustomerPhone: customer.Phone, OrderDate: new Date().toISOString(), DeliveryAt: body.deliveryAt, DeliveryAddress: body.deliveryAddress, SpecialInstructions: body.specialInstructions, PaymentMethod: body.paymentMethod, CurrentStatus: 'Pending', Source: 'online', items, payments: [] }; orders.unshift(o); return withTotals(o); },
+    placeOrder: async (a, body) => { await assertMethodOffered(body); const items = mkItems(body.items.map((i) => { const { p, v } = variantIndex.get(i.variantId); return [p.name, v.label, i.quantity, i.customization]; })); const o = { OrderId: ++orderSeq, OrderNo: `FTC-${String(orderSeq).padStart(4, '0')}`, CustomerId: 1, CustomerName: 'Ana Reyes', CustomerPhone: customer.Phone, OrderDate: new Date().toISOString(), DeliveryAt: body.deliveryAt, DeliveryAddress: body.deliveryAddress, SpecialInstructions: body.specialInstructions, PaymentMethod: body.paymentMethod, CurrentStatus: 'Pending', Source: 'online', items, payments: [] }; orders.unshift(o); return withTotals(o); },
   },
   orders: {
     search: async (actor, q) => { let rows = orders.map(withTotals); if (q.status) rows = rows.filter((o) => o.CurrentStatus === q.status); rows = filterRows(rows, q, ['OrderNo', 'CustomerName']); const r = page(rows, q); return { ...r, rows: r.rows.map((o) => redactOrder(o, actor.Role)) }; },
@@ -122,6 +122,14 @@ const services = {
 const siteMemory = createMemorySiteRepo();
 const siteAudit = { entries: [], async record(_, e) { this.entries.push(e); }, snapshot() { return structuredClone(this.entries); }, restore(saved) { this.entries = saved; } };
 services.site = new SiteService({ db: createMemoryDb(siteMemory, siteAudit), repo: siteMemory, audit: siteAudit });
+
+// Same rule as CustomerPortalService.placeOrder: a payment method switched off on the site cannot be used at checkout.
+async function assertMethodOffered(body) {
+  const method = body && typeof body === 'object' ? body.paymentMethod : undefined;
+  if (typeof method !== 'string') return;
+  const entry = (((await services.site.publicSite()).document.checkout || {}).methods || []).find((m) => m.method === method);
+  if (!entry || entry.enabled === false) throw validation({ paymentMethod: 'This payment method is not offered right now.' });
+}
 
 const config = { publicOrigin: null, secureCookies: false, trustProxy: false, cookieName: 'fts_sid', apiRateLimit: 100000, publicDir: require('node:path').join(__dirname, '..', 'public') };
 const app = createApp({ routes: buildRoutes(services), resolveSession: async (t) => sessions.get(t) || null, config });

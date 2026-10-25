@@ -14,7 +14,7 @@ const CART_ITEM = { variantId: { type: 'int', required: true, min: 1 }, quantity
 
 /** Everything a signed-in customer may do with their own data. All lookups are scoped to the caller's account. */
 class CustomerPortalService {
-  constructor({ db, customers, orderService, team }) { Object.assign(this, { db, customers, orderService, team }); }
+  constructor({ db, customers, orderService, team, site }) { Object.assign(this, { db, customers, orderService, team, site }); }
 
   async requireCustomer(actor) {
     const c = await this.customers.findByAccountId(null, actor.AccountId);
@@ -29,7 +29,24 @@ class CustomerPortalService {
   }
   async orders(actor, query) { return this.orderService.listForCustomer(await this.requireCustomer(actor), query); }
   async order(actor, id) { return this.orderService.getForCustomer(await this.requireCustomer(actor), id); }
-  async placeOrder(actor, input, ip) { return this.orderService.placeOnline(actor, await this.requireCustomer(actor), input, ip); }
+  async placeOrder(actor, input, ip) {
+    const customer = await this.requireCustomer(actor);
+    await this.assertMethodOffered(input);
+    return this.orderService.placeOnline(actor, customer, input, ip);
+  }
+  /**
+   * A method the superadmin switched off (or removed) on the site cannot be used by a customer,
+   * even by a client that never loaded the checkout page. Anything that is not a string is left
+   * to the order validation, and without a site service (tests, fakes) there is nothing to check.
+   * Admin manual orders and weekly team submissions do not come through here.
+   */
+  async assertMethodOffered(input) {
+    const method = input && typeof input === 'object' ? input.paymentMethod : undefined;
+    if (!this.site || typeof method !== 'string') return;
+    const { document } = await this.site.publicSite();
+    const entry = ((document.checkout && document.checkout.methods) || []).find((m) => m.method === method);
+    if (!entry || entry.enabled === false) throw validation({ paymentMethod: 'This payment method is not offered right now.' });
+  }
 
   /**
    * Weekly team orders, for the coordinator who submits them.

@@ -58,6 +58,7 @@ function buildContainer(config) {
   // A team order books ordinary orders through the order service, so it is built after it and
   // handed to the portal: a coordinator submits their own week, the office submits one for them.
   const team = new TeamOrderService({ db, orders: orderRepo, orderService: orders, audit });
+  const site = new SiteService({ db, repo: siteRepo, audit });
   const services = {
     auth, accounts: accountService, customers, audit, settings, recipes, inventory, orders,
     ingredientUnits: new IngredientUnitService({ db, audit }),
@@ -67,8 +68,8 @@ function buildContainer(config) {
     purchasing: new PurchasingService({ db, recipes: recipeRepo, lots: lotRepo, audit }),
     team,
     weeklyMenu: new WeeklyMenuService({ db, audit }),
-    site: new SiteService({ db, repo: siteRepo, audit }),
-    portal: new CustomerPortalService({ db, customers, orderService: orders, team }),
+    site,
+    portal: new CustomerPortalService({ db, customers, orderService: orders, team, site }),
     reports: new ReportService({ db, recipeService: recipes, settings }),
     supplierSync: new SupplierSyncService({ db, recipes: recipeRepo, settings, audit }),
   };
