@@ -3,7 +3,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const { Router } = require('./http/router');
 const { RateLimiter } = require('./http/rateLimit');
-const { applySecurityHeaders, safeEqual, originAllowed, parseCookies, serializeCookie } = require('./http/security');
+const { applySecurityHeaders, safeEqual, originAllowed, parseCookies, serializeCookie, PREVIEW_PATH } = require('./http/security');
 const { createStaticHandler } = require('./http/static');
 const { AppError, unauthorized, forbidden, tooMany } = require('./core/errors');
 const { can } = require('./core/policy');
@@ -106,7 +106,9 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
 
   return async function handler(req, res) {
     const requestId = crypto.randomBytes(4).toString('hex');
-    applySecurityHeaders(res, { secure: config.secureCookies });
+    let pathname = '';
+    try { pathname = new URL(req.url, 'http://local').pathname; } catch { /* malformed URL: not framable */ }
+    applySecurityHeaders(res, { secure: config.secureCookies, framable: pathname === PREVIEW_PATH });
     try {
       const url = new URL(req.url, 'http://local');
       if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);

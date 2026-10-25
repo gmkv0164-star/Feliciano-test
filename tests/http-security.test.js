@@ -85,3 +85,27 @@ test('router decodes params safely', () => {
   assert.equal(r.match('GET', '/x/%E0%A4%A').notFound, true);
   assert.equal(r.match('GET', '/x/5').params.id, '5');
 });
+
+test('preview page may be framed by same origin only', async () => {
+  const r = await srv.call('GET', '/site/preview.html');
+  assert.equal(r.status, 200);
+  const csp = r.headers.get('content-security-policy');
+  assert.match(csp, /frame-ancestors 'self'/);
+  assert.doesNotMatch(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /script-src 'self'/);
+  assert.match(csp, /style-src 'self'/);
+  assert.equal(r.headers.get('x-frame-options'), 'SAMEORIGIN');
+});
+test('every other page still refuses framing', async () => {
+  for (const path of ['/', '/superadmin/', '/api/health']) {
+    const r = await srv.call('GET', path);
+    assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'none'/, path);
+    assert.equal(r.headers.get('x-frame-options'), 'DENY', path);
+  }
+});
+test('preview page contains no draft data', async () => {
+  const r = await fetch(`${srv.base}/site/preview.html`);
+  const html = await r.text();
+  assert.doesNotMatch(html, /"sections"/);
+  assert.match(html, /noindex/);
+});

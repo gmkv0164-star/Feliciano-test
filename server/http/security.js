@@ -1,15 +1,20 @@
 'use strict';
 const crypto = require('node:crypto');
 
-const CSP = [
+const PREVIEW_PATH = '/site/preview.html';
+
+const CSP_DIRECTIVES = [
   "default-src 'self'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:", "font-src 'self'",
   "connect-src 'self'", "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
-].join('; ');
+];
+const CSP = CSP_DIRECTIVES.join('; ');
+// Only the editor's preview page may be framed, and only by our own origin.
+const FRAMABLE_CSP = CSP_DIRECTIVES.map((d) => (d.startsWith('frame-ancestors') ? "frame-ancestors 'self'" : d)).join('; ');
 
-function applySecurityHeaders(res, { secure }) {
-  res.setHeader('Content-Security-Policy', CSP);
+function applySecurityHeaders(res, { secure, framable = false }) {
+  res.setHeader('Content-Security-Policy', framable ? FRAMABLE_CSP : CSP);
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-Frame-Options', framable ? 'SAMEORIGIN' : 'DENY');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -49,4 +54,4 @@ function serializeCookie(name, value, { secure, maxAgeSec }) {
   return c;
 }
 
-module.exports = { applySecurityHeaders, safeEqual, originAllowed, parseCookies, serializeCookie, CSP };
+module.exports = { applySecurityHeaders, safeEqual, originAllowed, parseCookies, serializeCookie, CSP, PREVIEW_PATH };
