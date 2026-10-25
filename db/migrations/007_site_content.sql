@@ -93,12 +93,13 @@ CREATE INDEX IX_MediaAssets_Created ON dbo.MediaAssets(CreatedAt DESC);
 GO
 
 -- Which media each draft or revision references; maintained on every draft save and publish.
--- RevisionId is NULL for the draft scope.
+-- RevisionId is NULL for the draft scope and required for the revision scope.
 CREATE TABLE dbo.SiteMediaUsage (
   Scope      VARCHAR(8) NOT NULL,
   RevisionId INT NULL,
   MediaId    INT NOT NULL,
   CONSTRAINT CK_SiteMediaUsage_Scope CHECK (Scope IN ('draft','revision')),
+  CONSTRAINT CK_SiteMediaUsage_ScopeRevision CHECK ((Scope = 'draft' AND RevisionId IS NULL) OR (Scope = 'revision' AND RevisionId IS NOT NULL)),
   CONSTRAINT UQ_SiteMediaUsage UNIQUE (Scope, RevisionId, MediaId),
   CONSTRAINT FK_SiteMediaUsage_Revision FOREIGN KEY (RevisionId) REFERENCES dbo.SiteRevisions(RevisionId),
   CONSTRAINT FK_SiteMediaUsage_Media FOREIGN KEY (MediaId) REFERENCES dbo.MediaAssets(MediaId)
@@ -123,9 +124,10 @@ GO
 -- 5. Prove the objects exist before the transaction commits
 -------------------------------------------------------------------------------
 DECLARE @missing INT = 0;
-SELECT @missing = @missing + CASE WHEN OBJECT_ID(n) IS NULL THEN 1 ELSE 0 END
+SELECT @missing = COUNT(*)
 FROM (VALUES (N'dbo.SiteDraft'), (N'dbo.SiteRevisions'), (N'dbo.SitePublished'), (N'dbo.MediaAssets'),
-             (N'dbo.SiteMediaUsage'), (N'dbo.TR_SiteRevisions_Immutable'), (N'dbo.TR_AuditLog_AppendOnly')) AS t(n);
+             (N'dbo.SiteMediaUsage'), (N'dbo.TR_SiteRevisions_Immutable'), (N'dbo.TR_AuditLog_AppendOnly')) AS t(n)
+WHERE OBJECT_ID(n) IS NULL;
 
 IF @missing > 0
   THROW 51011, 'Migration 007 aborted: site content objects are missing.', 1;

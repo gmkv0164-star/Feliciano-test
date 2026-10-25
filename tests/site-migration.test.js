@@ -41,3 +41,12 @@ test('storage/ is gitignored', () => {
   const ignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8').split(/\r?\n/);
   assert.ok(ignore.includes('storage/'));
 });
+
+test('007 ties media usage scope to RevisionId', () => {
+  assert.match(sql, /CONSTRAINT CK_SiteMediaUsage_ScopeRevision CHECK \(\(Scope = 'draft' AND RevisionId IS NULL\) OR \(Scope = 'revision' AND RevisionId IS NOT NULL\)\)/);
+});
+
+test('007 self-check counts missing objects instead of accumulating', () => {
+  assert.match(sql, /SELECT @missing = COUNT\(\*\)[\s\S]*?AS t\(n\)\s+WHERE OBJECT_ID\(n\) IS NULL;/);
+  assert.doesNotMatch(sql, /@missing = @missing \+/);
+});
