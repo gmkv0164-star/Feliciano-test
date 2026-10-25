@@ -7,9 +7,9 @@ const SHOTS = process.env.E2E_SHOTS || '/tmp/shots';
 const PW = 'demo-password-123';
 
 const NAV = {
-  staff: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Categories'], lacks: ['Suppliers', 'Customers', 'Accounts & roles', 'Sales & profit', 'Recipes & costing', 'Purchasing', 'Settings', 'Audit log', 'Expenses', 'Ingredients'] },
-  admin: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Ingredients', 'Recipes & costing', 'Purchasing', 'Suppliers', 'Customers', 'Expenses', 'Sales & profit'], lacks: ['Accounts & roles', 'Settings', 'Audit log'] },
-  superadmin: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Ingredients', 'Recipes & costing', 'Purchasing', 'Suppliers', 'Customers', 'Expenses', 'Sales & profit', 'Accounts & roles', 'Settings', 'Audit log'], lacks: [] },
+  staff: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Categories'], lacks: ['Suppliers', 'Customers', 'Accounts & roles', 'Sales & profit', 'Recipes & costing', 'Purchasing', 'Settings', 'Audit log', 'Expenses', 'Ingredients', 'Website'] },
+  admin: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Ingredients', 'Recipes & costing', 'Purchasing', 'Suppliers', 'Customers', 'Expenses', 'Sales & profit'], lacks: ['Accounts & roles', 'Settings', 'Audit log', 'Website'] },
+  superadmin: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Ingredients', 'Recipes & costing', 'Purchasing', 'Suppliers', 'Customers', 'Expenses', 'Sales & profit', 'Accounts & roles', 'Settings', 'Audit log', 'Website'], lacks: [] },
 };
 
 (async () => {
@@ -52,6 +52,7 @@ const NAV = {
     const probe = (method, path) => page.evaluate(async ({ method, path }) => { const me = await (await fetch('/api/auth/session')).json(); return (await fetch(path, { method, headers: { 'content-type': 'application/json', 'x-csrf-token': me.csrfToken }, body: method === 'GET' ? undefined : '{}' })).status; }, { method, path });
     if (role === 'staff') { assert.equal(await probe('POST', '/api/m/categories'), 403); assert.equal(await probe('GET', '/api/m/suppliers'), 403); assert.equal(await probe('DELETE', '/api/m/orders/1'), 403); }
     if (role === 'admin') { assert.equal(await probe('PATCH', '/api/m/categories/1'), 403); assert.equal(await probe('DELETE', '/api/m/suppliers/1'), 403); assert.equal(await probe('GET', '/api/m/accounts'), 403); assert.equal(await probe('PUT', '/api/m/settings/orders.min_lead_hours'), 403); }
+    if (role !== 'superadmin') assert.equal(await probe('PUT', '/api/m/site/draft'), 403, `${role} cannot save the site draft`);
     if (role === 'superadmin') { assert.equal(await probe('GET', '/api/m/accounts'), 200); assert.equal(await probe('GET', '/api/m/audit'), 200); }
 
     // Wrong console for this role

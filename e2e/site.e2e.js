@@ -180,6 +180,140 @@ const XSS = '<img src=x onerror="window.__xss=1">';
   assert.deepEqual(draftCalls, [], 'the preview frame never calls /api/m/*');
   await pv.close();
 
+  // ---- Part 3: the Website editor (superadmin console) ----
+  const ectx = await b.newContext({ viewport: { width: 1600, height: 1000 } });
+  // The stale-tab check below answers 409 on purpose; the browser logs that response, nothing else is allowed.
+  const watch = (p, name) => {
+    p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/status of 409/.test(m.text())) errors.push(`[${name} console.${m.type()}] ${m.text()}`); });
+    p.on('pageerror', (e) => errors.push(`[${name} pageerror] ${e.message}`));
+  };
+  const ed = await ectx.newPage();
+  watch(ed, 'editor');
+  const papi = await b.newContext({ baseURL: BASE });
+  const plogin = await papi.request.post('/api/auth/login', { data: { loginId: 'superadmin.demo@gmail.com', password: PW } });
+  const pheaders = { 'X-CSRF-Token': (await plogin.json()).csrfToken, Origin: BASE };
+  const originalDoc = (await (await papi.request.get('/api/m/site/draft')).json()).document;
+  const NEW_HEADING = 'Fresh Trays Daily!';
+  try {
+    await ed.goto(`${BASE}/superadmin/`, { waitUntil: 'networkidle' });
+    await ed.fill('#cid', 'superadmin.demo@gmail.com'); await ed.fill('#cpw', PW);
+    await ed.getByRole('button', { name: 'Sign in' }).click();
+    await ed.waitForSelector('.console');
+    assert.ok((await ed.locator('.side-nav a').allInnerTexts()).includes('Website'), 'superadmin sees Website');
+    const openEditor = async (p) => {
+      await p.goto(`${BASE}/superadmin/#/website`, { waitUntil: 'networkidle' });
+      await p.waitForSelector('.site-editor iframe.se-frame');
+      const f = p.frames().find((x) => x.url().endsWith('/site/preview.html'));
+      assert.ok(f, 'the editor shows the preview frame');
+      await f.waitForSelector('.hero .h1-a', { timeout: 10000 });
+      return f;
+    };
+    const status = (p) => p.locator('.se-status');
+    const waitStatus = (p, text, timeout = 8000) => p.waitForFunction((t) => document.querySelector('.se-status')?.textContent.trim() === t, text, { timeout });
+    const rowTypes = (p) => p.locator('.se-structure .se-row').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-type')));
+
+    // 1. Clicking the hero heading in the frame focuses "Heading line 1" in the settings panel.
+    let ef = await openEditor(ed);
+    await ef.locator('.hero .h1-a').click();
+    await ed.waitForFunction(() => document.activeElement?.labels?.[0]?.textContent.startsWith('Heading line 1'), null, { timeout: 5000 });
+    assert.equal(await ed.evaluate(() => document.activeElement.value), 'Good Foods!', 'the focused input holds the heading');
+    assert.ok(await ef.locator('.hero .h1-a.edit-selected').count(), 'the heading is outlined in the frame');
+    await ed.screenshot({ path: `${SHOTS}/editor_select.png` });
+
+    // 2. Typing shows "Unsaved changes", the frame follows, then autosave reaches "Saved".
+    await ed.locator(':focus').fill(NEW_HEADING);
+    assert.equal((await status(ed).innerText()).trim(), 'Unsaved changes');
+    await ef.waitForSelector(`.hero .h1-a:has-text("${NEW_HEADING}")`, { timeout: 5000 });
+    await waitStatus(ed, 'Saved');
+
+    // 3. The draft survives a reload.
+    ef = await openEditor(ed);
+    await ef.waitForSelector(`.hero .h1-a:has-text("${NEW_HEADING}")`, { timeout: 5000 });
+
+    // 4. The public site still shows the published heading.
+    const visitorCtx = await b.newContext({ viewport: { width: 1280, height: 900 } });
+    const visitor = await visitorCtx.newPage();
+    watch(visitor, 'visitor');
+    await visitor.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await visitor.waitForSelector('.hero h1');
+    assert.equal((await visitor.locator('.hero .h1-a').innerText()).trim(), 'Good Foods!', 'the public site is unchanged before publishing');
+
+    // 5. Section builder: insert, move, duplicate, hide, delete.
+    const home = ['hero', 'infoBand', 'menuHighlight', 'menuHighlight', 'steps', 'contact'];
+    assert.deepEqual(await rowTypes(ed), home, 'structure list of the homepage');
+    await ed.locator('.se-insert[data-index="1"]').click();
+    await ed.locator('dialog.dlg[open]').getByRole('button', { name: 'Questions and answers' }).click();
+    await ed.waitForFunction(() => !document.querySelector('dialog.dlg[open]'));
+    assert.deepEqual(await rowTypes(ed), ['hero', 'faq', ...home.slice(1)], 'FAQ inserted between hero and band');
+    const faqRow = (n = 0) => ed.locator('.se-structure .se-row[data-type="faq"]').nth(n);
+    await faqRow().getByRole('button', { name: /down$/ }).click();
+    assert.deepEqual(await rowTypes(ed), ['hero', 'infoBand', 'faq', ...home.slice(2)], 'FAQ moved down');
+    await faqRow().getByRole('button', { name: /^Duplicate/ }).click();
+    assert.deepEqual(await rowTypes(ed), ['hero', 'infoBand', 'faq', 'faq', ...home.slice(2)], 'FAQ duplicated');
+    await faqRow(1).getByRole('button', { name: /^Hide/ }).click();
+    assert.equal(await faqRow(1).getAttribute('data-hidden'), 'true', 'the copy is hidden');
+    assert.equal(await faqRow(0).getAttribute('data-hidden'), 'false', 'the original is shown');
+    await faqRow(1).getByRole('button', { name: /^Delete/ }).click();
+    await ed.locator('dialog.dlg[open]').getByRole('button', { name: 'Delete' }).click();
+    await ed.waitForFunction(() => document.querySelectorAll('.se-structure .se-row[data-type="faq"]').length === 1);
+    assert.deepEqual(await rowTypes(ed), ['hero', 'infoBand', 'faq', ...home.slice(2)], 'the hidden copy was deleted');
+
+    // 6. Device widths.
+    assert.equal(Math.round((await ed.locator('iframe.se-frame').boundingBox()).width), 1280, 'desktop width');
+    await ed.screenshot({ path: `${SHOTS}/editor_desktop.png` });
+    await ed.getByRole('button', { name: 'Mobile', exact: true }).click();
+    assert.equal(await ed.getByRole('button', { name: 'Mobile', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal(Math.round((await ed.locator('iframe.se-frame').boundingBox()).width), 390, 'mobile width');
+    await ed.screenshot({ path: `${SHOTS}/editor_mobile.png` });
+    await ed.getByRole('button', { name: 'Desktop', exact: true }).click();
+
+    // 7. Publish: the dialog saves first, then the public site shows the new heading.
+    await ed.getByRole('button', { name: 'Publish', exact: true }).click();
+    const dlg = ed.locator('dialog.dlg[open]');
+    await dlg.locator('.se-publish-summary').waitFor({ timeout: 8000 });
+    assert.ok(await dlg.getByText(/Home: /).count(), 'the change summary names the homepage');
+    const anyway = dlg.getByLabel('Publish anyway');
+    if (await anyway.count()) await anyway.check();
+    await dlg.getByRole('button', { name: 'Publish now' }).click();
+    await ed.waitForSelector('text=/Published version \\d+/', { timeout: 8000 });
+    await waitStatus(ed, 'Saved');
+    await visitor.reload({ waitUntil: 'networkidle' });
+    await visitor.waitForSelector('.hero h1');
+    assert.equal((await visitor.locator('.hero .h1-a').innerText()).trim(), NEW_HEADING, 'the public site shows the published heading');
+    await visitorCtx.close();
+
+    // 8. Stale tab: tab B saves over a version tab A already replaced, and gets the conflict dialog.
+    const tabB = await ectx.newPage();
+    watch(tabB, 'editor tab B');
+    const bf = await openEditor(tabB);
+    for (const [p, f, text] of [[ed, ef, 'Tab A line two'], [tabB, bf, 'Tab B line two']]) {
+      await f.locator('.hero .h1-b').click();
+      await p.waitForFunction(() => document.activeElement?.labels?.[0]?.textContent.startsWith('Heading line 2'), null, { timeout: 5000 });
+      await p.locator(':focus').fill(text);
+      await p.getByRole('button', { name: 'Save draft' }).click();
+      if (p === ed) await waitStatus(ed, 'Saved');
+    }
+    await waitStatus(tabB, 'Conflict');
+    const cdlg = tabB.locator('dialog.dlg[open]');
+    await cdlg.getByRole('button', { name: 'Load the newer draft' }).waitFor({ timeout: 5000 });
+    assert.ok(await cdlg.getByRole('button', { name: 'Keep my version' }).count(), 'the conflict dialog offers to keep mine');
+    await tabB.screenshot({ path: `${SHOTS}/editor_conflict.png` });
+    await cdlg.getByRole('button', { name: 'Load the newer draft' }).click();
+    await tabB.locator('dialog.dlg[open]').getByRole('button', { name: 'Load it' }).click();
+    await waitStatus(tabB, 'Saved');
+    await bf.waitForSelector('.hero .h1-b:has-text("Tab A line two")', { timeout: 5000 });
+    await tabB.close();
+  } finally {
+    // Put the published site back as it was, so the suite can run again on the same server.
+    const draft = await (await papi.request.get('/api/m/site/draft')).json();
+    const saved = await papi.request.put('/api/m/site/draft', { headers: pheaders, data: { document: originalDoc, baseVersion: draft.version } });
+    if (saved.status() === 200) {
+      await papi.request.post('/api/m/site/publish', { headers: pheaders, data: { draftVersion: (await saved.json()).version, expectedRevisionId: draft.publishedRevisionId, confirm: true } });
+    }
+    await papi.close();
+    await ectx.close();
+  }
+
   // The lead image "x" may 404 if it were ever created; it was not, so there must be no errors at all.
   assert.deepEqual(errors, [], `console errors / CSP violations:\n${errors.join('\n')}`);
   console.log('SITE E2E PASSED'); console.log('no console errors / CSP violations');
