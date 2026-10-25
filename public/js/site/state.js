@@ -1,4 +1,4 @@
-import { get, put, setCsrf } from '../core/api.js';
+import { get, put, setCsrf, isReadOnly } from '../core/api.js';
 import { debounce } from '../core/dom.js';
 import { defaultSite } from './content/defaultSite.js';
 
@@ -44,14 +44,16 @@ function buildLine(variantId, qty, note) {
   const { product, variant, category } = hit;
   return { variantId: variant.id, productId: product.id, name: product.name, label: variant.label, pax: variant.pax, price: variant.price, qty: Math.max(1, Math.min(1000, Number(qty) || 1)), min: product.minQuantity, note: note || '', kind: category.kind, imageUrl: product.imageUrl };
 }
-const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(state.cart.map((l) => ({ variantId: l.variantId, qty: l.qty, note: l.note })))); } catch { /* storage unavailable */ } };
+const persist = () => { if (isReadOnly()) return; try { localStorage.setItem(KEY, JSON.stringify(state.cart.map((l) => ({ variantId: l.variantId, qty: l.qty, note: l.note })))); } catch { /* storage unavailable */ } };
 const syncServer = debounce(async () => {
   if (state.me?.role !== 'customer') return;
   try { await put('/api/me/cart', { items: state.cart.map((l) => ({ variantId: l.variantId, quantity: l.qty, customization: l.note || null })) }); } catch { /* local cart remains the source of truth */ }
 }, 800);
 const changed = () => { persist(); syncServer(); document.dispatchEvent(new CustomEvent('cart:changed')); };
 
+/** The editor preview is read-only (api.setReadOnly): no cart line is ever added there. */
 export function addToCart(product, variant, qty, note) {
+  if (isReadOnly()) return;
   const existing = state.cart.find((l) => l.variantId === variant.id && l.note === (note || ''));
   if (existing) existing.qty = Math.min(1000, existing.qty + qty); else state.cart.push(buildLine(variant.id, qty, note));
   changed();

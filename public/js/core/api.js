@@ -1,6 +1,10 @@
 // Thin fetch wrapper: same-origin cookies + per-session CSRF token held only in memory.
 let csrf = null;
 export const setCsrf = (t) => { csrf = t; };
+// The editor preview turns this on before anything else: then only GET requests leave the page.
+let readOnly = false;
+export const setReadOnly = (on) => { readOnly = on === true; };
+export const isReadOnly = () => readOnly;
 
 export class ApiError extends Error {
   constructor(status, body) { super((body && body.error && body.error.message) || 'Request failed.'); this.status = status; this.code = body?.error?.code; this.details = body?.error?.details; }
@@ -20,6 +24,7 @@ const listeners = new Set();
 export const onUnauthenticated = (fn) => listeners.add(fn);
 
 export async function api(method, path, body) {
+  if (readOnly && method !== 'GET') throw new ApiError(0, { error: { message: 'Preview mode: nothing is saved or sent.' } });
   const headers = { Accept: 'application/json' };
   if (method !== 'GET') { headers['Content-Type'] = 'application/json'; if (csrf) headers['X-CSRF-Token'] = csrf; }
   let res;

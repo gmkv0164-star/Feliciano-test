@@ -2,6 +2,7 @@ import { h, peso0 as money, mount } from '../core/dom.js';
 import { state, addToCart, setQty, removeLine, cartTotal, cartProblems } from './state.js';
 import { openDialog, toast, stepper, badge } from '../core/ui.js';
 import { copyText } from './render/links.js';
+import { isReadOnly } from '../core/api.js';
 
 /** The wording of a system-page key from the published document (the registry default when unset). */
 const cx = (key) => copyText(state.doc, key);
@@ -41,7 +42,8 @@ export function productCard(product, category) {
     pillEls.forEach((b, i) => b.setAttribute('aria-checked', String(i === idx)));
     const stock = stockState(product, v);
     mount(stockEl, stock.label ? badge(stock.label, stock.tone) : null);
-    addBtn.disabled = !stock.canOrder;
+    // In the read-only editor preview the button is drawn but never adds anything.
+    addBtn.disabled = !stock.canOrder || isReadOnly();
     addBtn.textContent = stock.canOrder ? cx('product.addToCart') : cx('product.unavailable');
   };
   const pills = multi ? h('div', { class: 'pills', role: 'radiogroup', 'aria-label': `${product.name} size` }, product.variants.map((v, i) => {
@@ -64,6 +66,7 @@ export function productCard(product, category) {
         stepper({ value: qty, min: 1, label: `${product.name} quantity`, onChange: (n) => { qty = n; } }),
         addBtn)));
   addBtn.addEventListener('click', () => {
+    if (isReadOnly()) return;
     const v = product.variants[idx];
     const stock = stockState(product, v);
     if (!stock.canOrder) { toast(`${product.name} (${v.label}) is not available right now.`, 'error'); return; }

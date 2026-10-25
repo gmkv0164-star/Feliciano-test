@@ -141,3 +141,10 @@ body.btn-square .btn, body.btn-square .btn-cart { border-radius: 0; }
   .nav-group { flex-direction: column; }
 }
 @media (max-width: 520px) { .gallery-grid { grid-template-columns: 1fr; } }
+
+/* ---------- editor preview (/site/preview.html only: body.is-preview) ---------- */
+.preview-ribbon { position: fixed; right: .75rem; bottom: .75rem; z-index: 90; background: var(--amber); color: var(--ink); font-weight: 600; font-size: .85rem; padding: .4rem .8rem; border-radius: 999px; box-shadow: var(--shadow); pointer-events: none; }
+body.is-preview [data-edit] { cursor: pointer; }
+body.is-preview { --edit-outline: #2563eb; }
+body.is-preview [data-edit]:hover { outline: 2px dashed var(--edit-outline); outline-offset: 2px; }
+body.is-preview .edit-selected, body.is-preview .edit-selected:hover { outline: 3px solid var(--edit-outline); outline-offset: 3px; }
