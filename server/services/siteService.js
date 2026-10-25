@@ -1,8 +1,8 @@
 'use strict';
 // The editable public site: one draft, one published pointer, immutable revisions.
-// Publishing and restoring arrive in a later task; this service owns initialisation, the draft and the public read.
+// This service owns initialisation, the draft, publishing, revision history, restore-to-draft and the public read.
 const { PAYMENT_METHODS } = require('../core/constants');
-const { AppError, validation } = require('../core/errors');
+const { AppError, validation, notFound } = require('../core/errors');
 const { loadContent } = require('./siteContent');
 
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -14,6 +14,22 @@ const DROPPED = Symbol('dropped media');
 function requireVersion(value, key) {
   if (!Number.isInteger(value) || value < 1) throw validation({ [key]: 'Must be a whole number.' });
 }
+
+const requireConfirm = (confirm) => { if (confirm !== true) throw validation({ confirm: 'Confirm this action.' }); };
+/** A positive integer id from a number or a digit string, otherwise null. */
+const toId = (v) => {
+  const n = typeof v === 'string' && /^\d{1,10}$/.test(v) ? Number(v) : v;
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+/** A whole number clamped to [min, max]; anything unreadable becomes `fallback`. */
+const clampInt = (v, fallback, min, max) => {
+  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(n)));
+};
+const NOTE_MAX = 500;
+const SUMMARY_MAX = 2000;
+const revisionMeta = ({ DocumentJson, ...meta }, pointer) => ({ ...meta, isCurrent: meta.RevisionId === pointer });
 
 const draftConflict = (row) => new AppError(409, 'DRAFT_CONFLICT', 'The draft was changed somewhere else.', {
   version: row ? row.Version : null, updatedAt: row ? row.UpdatedAt : null, updatedBy: row ? row.UpdatedByAccountId : null,
@@ -160,6 +176,139 @@ class SiteService {
       if (home) doc.settings.homepageId = home.id;
     }
     return { document: resolveMedia(doc, live), revisionId: rev.RevisionId, versionNo: rev.VersionNo };
+  }
+
+  /**
+   * Puts the draft live, following spec §6 step by step inside one transaction:
+   * any failure (including after the revision insert) rolls everything back and the old revision stays live.
+   */
+  async publish(actor, { draftVersion, expectedRevisionId, confirm, note } = {}, ip = null) {
+    requireConfirm(confirm);
+    requireVersion(draftVersion, 'draftVersion');
+    requireVersion(expectedRevisionId, 'expectedRevisionId');
+    if (note !== undefined && note !== null && (typeof note !== 'string' || note.length > NOTE_MAX)) {
+      throw validation({ note: `Use text of at most ${NOTE_MAX} characters.` });
+    }
+    const c = await this.content();
+    await this.ensureInitialized(actor);
+    return this.db.tx(async (t) => {
+      // 1. Lock and read the pointer and the draft.
+      const pointer = await this.repo.getPointer(t, { lock: true });
+      const draft = await this.repo.getDraft(t, { lock: true });
+      // 2. You must publish what you previewed.
+      if (draft.Version !== draftVersion) {
+        throw new AppError(409, 'DRAFT_CHANGED', 'The draft changed since you previewed it.', { version: draft.Version, updatedAt: draft.UpdatedAt, updatedBy: draft.UpdatedByAccountId });
+      }
+      // 3. Someone or something published since editing began.
+      if (pointer !== expectedRevisionId) {
+        throw new AppError(409, 'PUBLISH_CONFLICT', 'A newer version was published since you started editing.', { publishedRevisionId: pointer });
+      }
+      // 4. Validate the draft.
+      const draftDoc = JSON.parse(draft.DocumentJson);
+      const result = c.validateDocument(draftDoc, { paymentMethods: this.paymentMethods });
+      if (!result.ok) throw validation(result.errors);
+      const doc = result.value;
+      // 5. Every referenced media id exists and is not archived.
+      const refs = c.collectMediaRefs(doc);
+      const status = new Map((await this.repo.mediaStatus(t, refs)).map((m) => [m.MediaId, m]));
+      const missing = refs.filter((id) => !status.has(id));
+      const archived = refs.filter((id) => status.has(id) && status.get(id).ArchivedAt);
+      if (missing.length || archived.length) {
+        const details = {};
+        if (missing.length) details['media.missing'] = `These media items no longer exist: ${missing.join(', ')}.`;
+        if (archived.length) details['media.archived'] = `These media items are archived: ${archived.join(', ')}.`;
+        throw validation(details);
+      }
+      // 6. Insert the revision.
+      const published = await this.repo.getRevision(t, pointer);
+      const changes = c.diffSummary(c.siteDiff(JSON.parse(published.DocumentJson), doc));
+      const trimmedNote = typeof note === 'string' ? note.trim() : '';
+      const summary = (trimmedNote ? `${trimmedNote} — ${changes}` : changes).slice(0, SUMMARY_MAX);
+      const restoredFrom = draft.RestoredFromRevisionId ?? null;
+      const kind = restoredFrom !== null ? 'restore' : 'publish';
+      const rev = await this.repo.insertRevision(t, { json: JSON.stringify(doc), summary, kind, sourceRevisionId: restoredFrom, actorId: actor.AccountId });
+      // 7. Move the pointer.
+      await this.repo.setPointer(t, rev.RevisionId);
+      // 8. Rebase the draft on the new revision.
+      const changed = await this.repo.updateDraft(t, { json: draft.DocumentJson, baseVersion: draft.Version, baseRevisionId: rev.RevisionId, restoredFrom: null, actorId: actor.AccountId });
+      if (changed === 0) throw draftConflict(await this.repo.getDraft(t, {}));
+      // 9. Record which media the revision uses.
+      await this.repo.replaceUsage(t, 'revision', rev.RevisionId, refs);
+      // 10. Audit (a summary, never the document).
+      await this.audit.record(t, {
+        actor, action: 'site.publish', entityType: 'site', entityId: rev.RevisionId,
+        summary: { versionNo: rev.VersionNo, kind, sourceRevisionId: restoredFrom, previousRevisionId: pointer, changes: summary }, ip,
+      });
+      // 11. The transaction commits when this returns.
+      return { revisionId: rev.RevisionId, versionNo: rev.VersionNo };
+    });
+  }
+
+  /** Newest first, without documents. page ≥ 1 and 1 ≤ pageSize ≤ 100 (a negative OFFSET is a SQL error). */
+  async listRevisions({ page, pageSize } = {}) {
+    await this.ensureInitialized();
+    const p = clampInt(page, 1, 1, 1000000);
+    const size = clampInt(pageSize, 25, 1, 100);
+    const pointer = await this.repo.getPointer(this.db, {});
+    const { rows, total } = await this.repo.listRevisions(this.db, { page: p, pageSize: size });
+    return { rows: rows.map((r) => revisionMeta(r, pointer)), total, page: p, pageSize: size };
+  }
+
+  async getRevision(id) {
+    await this.ensureInitialized();
+    const rev = await this._revision(this.db, id);
+    const pointer = await this.repo.getPointer(this.db, {});
+    return { meta: revisionMeta(rev, pointer), document: JSON.parse(rev.DocumentJson) };
+  }
+
+  /** siteDiff(revision `id`, other): what changes going from that revision to the current, the draft or another revision. */
+  async compare(id, to = 'current') {
+    await this.ensureInitialized();
+    const c = await this.content();
+    const rev = await this._revision(this.db, id);
+    let other;
+    if (to === 'current') other = await this._publishedDocument();
+    else if (to === 'draft') other = JSON.parse((await this.repo.getDraft(this.db, {})).DocumentJson);
+    else if (toId(to) !== null) other = JSON.parse((await this._revision(this.db, to)).DocumentJson);
+    else throw validation({ to: 'Use current, draft or a revision id.' });
+    return c.siteDiff(JSON.parse(rev.DocumentJson), other);
+  }
+
+  /**
+   * Copies a revision's document into the draft (version-checked). Never touches revisions or the pointer.
+   * The next publish records Kind 'restore' with this revision as its source.
+   */
+  async restore(actor, id, { baseVersion, confirm } = {}, ip = null) {
+    requireConfirm(confirm);
+    requireVersion(baseVersion, 'baseVersion');
+    const c = await this.content();
+    await this.ensureInitialized(actor);
+    return this.db.tx(async (t) => {
+      const rev = await this._revision(t, id);
+      const pointer = await this.repo.getPointer(t, { lock: true });
+      const doc = JSON.parse(rev.DocumentJson);
+      const refs = c.collectMediaRefs(doc);
+      const status = new Map((await this.repo.mediaStatus(t, refs)).map((m) => [m.MediaId, m]));
+      const missing = refs.filter((m) => !status.has(m));
+      if (missing.length) throw validation({ 'media.missing': `These media items no longer exist: ${missing.join(', ')}.` });
+      const archivedMedia = refs.filter((m) => status.get(m).ArchivedAt);
+      const changed = await this.repo.updateDraft(t, { json: rev.DocumentJson, baseVersion, baseRevisionId: pointer, restoredFrom: rev.RevisionId, actorId: actor.AccountId });
+      if (changed === 0) throw draftConflict(await this.repo.getDraft(t, {}));
+      await this.repo.replaceUsage(t, 'draft', null, refs);
+      const version = baseVersion + 1;
+      await this.audit.record(t, {
+        actor, action: 'site.restore', entityType: 'site', entityId: rev.RevisionId,
+        summary: { version, versionNo: rev.VersionNo, publishedRevisionId: pointer, archivedMedia }, ip,
+      });
+      return { version, archivedMedia };
+    });
+  }
+
+  async _revision(exec, id) {
+    const revisionId = toId(id);
+    const rev = revisionId === null ? null : await this.repo.getRevision(exec, revisionId);
+    if (!rev) throw notFound('That version was not found.');
+    return rev;
   }
 
   async _publishedDocument() {
