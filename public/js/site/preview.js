@@ -9,6 +9,8 @@
 //   parent -> frame  { type: 'render', document, pageId, device, selected?: { sectionId, path } }
 //                    { type: 'highlight', sectionId, path }
 //   frame -> parent  { type: 'ready' }  { type: 'select', sectionId, path }  { type: 'navigate', pageId }
+// The header, footer and announcement are site-wide: their sectionId is '' and their path is a full
+// document path ("navigation.header.0.label").
 
 import { setReadOnly } from '../core/api.js';
 import { h, mount } from '../core/dom.js';
@@ -22,6 +24,7 @@ document.body.classList.add('is-preview');
 
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isId = (v) => typeof v === 'string' && v !== '' && v.length <= 64;
+const isTarget = (v) => v === '' || isId(v); // '' = site-wide (header, footer, announcement)
 const isPath = (v) => typeof v === 'string' && v.length <= 200;
 const DEVICES = new Set(['desktop', 'tablet', 'mobile']);
 
@@ -50,7 +53,7 @@ function editTarget(sectionId, path) {
   const key = `${sectionId}|${path}`;
   const all = Array.from(document.querySelectorAll('[data-edit]'));
   return all.find((el) => el.getAttribute('data-edit') === key)
-    || Array.from(document.querySelectorAll('[data-section]')).find((el) => el.getAttribute('data-section') === sectionId)
+    || (sectionId ? Array.from(document.querySelectorAll('[data-section]')).find((el) => el.getAttribute('data-section') === sectionId) : null)
     || null;
 }
 function select(el) {
@@ -95,7 +98,7 @@ function draw(msg) {
   mount(main, page ? renderPage(doc, page, env) : null);
   mount(foot, renderFooter(doc, env));
   document.title = `Preview · ${typeof page?.title === 'string' ? page.title : ''}`;
-  if (isPlain(msg.selected) && isId(msg.selected.sectionId) && isPath(msg.selected.path)) highlight(msg.selected.sectionId, msg.selected.path, true);
+  if (isPlain(msg.selected) && isTarget(msg.selected.sectionId) && isPath(msg.selected.path)) highlight(msg.selected.sectionId, msg.selected.path, true);
 }
 
 // ---------- messages ----------
@@ -118,7 +121,7 @@ window.addEventListener('message', (event) => {
       }
     });
   } else if (msg.type === 'highlight') {
-    if (isId(msg.sectionId) && isPath(msg.path)) highlight(msg.sectionId, msg.path, true);
+    if (isTarget(msg.sectionId) && isPath(msg.path)) highlight(msg.sectionId, msg.path, true);
   }
 });
 
@@ -134,7 +137,7 @@ window.addEventListener('click', (e) => {
     const value = edit.getAttribute('data-edit') || '';
     const cut = value.indexOf('|');
     select(edit);
-    if (cut > 0) toParent({ type: 'select', sectionId: value.slice(0, cut), path: value.slice(cut + 1) });
+    if (cut >= 0) toParent({ type: 'select', sectionId: value.slice(0, cut), path: value.slice(cut + 1) });
     return;
   }
   const link = target.closest('a[href]');

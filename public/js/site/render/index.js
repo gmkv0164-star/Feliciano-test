@@ -15,7 +15,7 @@
 import { h } from '../../core/dom.js';
 import { SECTION_TYPES } from '../content/registry.js';
 import { sectionAnchor, mediaSrc, telHref } from './links.js';
-import { linkEl, has, tx } from './parts.js';
+import { linkEl, has, tx, ed } from './parts.js';
 import content, { announcementStrip } from './sections/content.js';
 import media from './sections/media.js';
 import social from './sections/social.js';
@@ -49,19 +49,23 @@ export function renderPage(doc, page, env) {
   return out;
 }
 
-const chromeCtx = (doc, env, id) => ({ doc, env: withDefaults(env), section: { id } });
+// The header, footer and announcement belong to the whole site, not to a section: in the editor
+// preview their markers have an empty section id and a full document path, e.g.
+// data-edit="|navigation.header.0.label".
+const chromeCtx = (doc, env) => ({ doc, env: withDefaults(env), section: { id: '' } });
 
-function navItem(ctx, item) {
+function navItem(ctx, item, i) {
   if (!item || !has(item.label)) return null;
-  const top = linkEl(ctx, item.link, {}, tx(ctx.env, item.label));
-  const kids = (Array.isArray(item.children) ? item.children : []).filter((c) => c && has(c.label));
+  const base = `navigation.header.${i}`;
+  const top = linkEl(ctx, item.link, ed(ctx, `${base}.label`), tx(ctx.env, item.label));
+  const kids = (Array.isArray(item.children) ? item.children : []).map((c, j) => [c, j]).filter(([c]) => c && has(c.label));
   if (!kids.length) return top;
-  return h('div', { class: 'nav-group' }, top, h('div', { class: 'nav-sub' }, kids.map((c) => linkEl(ctx, c.link, {}, tx(ctx.env, c.label)))));
+  return h('div', { class: 'nav-group' }, top, h('div', { class: 'nav-sub' }, kids.map(([c, j]) => linkEl(ctx, c.link, ed(ctx, `${base}.children.${j}.label`), tx(ctx.env, c.label)))));
 }
 
 /** The site header: logo and name, the header navigation, and the caller's actions (cart, sign in). */
 export function renderHeader(doc, env) {
-  const ctx = chromeCtx(doc, env, 'navigation');
+  const ctx = chromeCtx(doc, env);
   const s = doc?.settings || {};
   const name = has(s.siteName) ? tx(ctx.env, s.siteName).trim() : '';
   // Today's brand shows the first word large and the rest as the small line:
@@ -73,28 +77,29 @@ export function renderHeader(doc, env) {
     h('a', { class: 'brand', href: '#/', 'aria-label': `${name}, home` },
       logo ? h('img', { src: logo, alt: '', width: 48, height: 48 }) : null,
       h('span', { class: 'brand-text' }, h('span', { class: 'brand-name' }, first || ''), rest.length ? h('span', { class: 'brand-sub' }, rest.join(' ')) : null)),
-    h('nav', { class: 'main-nav', 'aria-label': 'Main' }, (doc?.navigation?.header || []).map((item) => navItem(ctx, item))),
+    h('nav', { class: 'main-nav', 'aria-label': 'Main' }, (doc?.navigation?.header || []).map((item, i) => navItem(ctx, item, i))),
     actions ? h('div', { class: 'header-actions' }, actions) : null));
 }
 
 /** The site footer: name, contact details when `showContact`, the footer text and any link columns. */
 export function renderFooter(doc, env) {
-  const ctx = chromeCtx(doc, env, 'navigation');
+  const ctx = chromeCtx(doc, env);
   const s = doc?.settings || {};
   const foot = doc?.navigation?.footer || {};
   const site = ctx.env.site || {};
   const contact = foot.showContact === true;
   const logo = mediaSrc(s.logo);
-  const columns = (Array.isArray(foot.columns) ? foot.columns : []).map((col) => h('nav', { class: 'foot-col', 'aria-label': has(col.heading) ? tx(ctx.env, col.heading) : 'Links' },
-    has(col.heading) ? h('h3', null, tx(ctx.env, col.heading)) : null,
-    h('ul', null, (Array.isArray(col.links) ? col.links : []).filter((l) => l && has(l.label)).map((l) => h('li', null, linkEl(ctx, l.link, {}, tx(ctx.env, l.label)))))));
+  const columns = (Array.isArray(foot.columns) ? foot.columns : []).map((col, i) => h('nav', { class: 'foot-col', 'aria-label': has(col.heading) ? tx(ctx.env, col.heading) : 'Links' },
+    has(col.heading) ? h('h3', ed(ctx, `navigation.footer.columns.${i}.heading`), tx(ctx.env, col.heading)) : null,
+    h('ul', null, (Array.isArray(col.links) ? col.links : []).map((l, j) => [l, j]).filter(([l]) => l && has(l.label))
+      .map(([l, j]) => h('li', null, linkEl(ctx, l.link, ed(ctx, `navigation.footer.columns.${i}.links.${j}.label`), tx(ctx.env, l.label)))))));
   return h('footer', { class: 'site-footer' }, h('div', { class: 'wrap foot-row' },
     h('div', { class: 'brand brand-foot' },
       logo ? h('img', { src: logo, alt: '', width: 56, height: 56 }) : null,
       h('div', null, h('strong', null, tx(ctx.env, s.siteName)), contact && has(site.address) ? h('div', null, site.address) : null)),
     h('div', null,
       contact && has(site.phone) ? h('a', { href: telHref(site.phone) }, site.phone) : null,
-      has(foot.text) ? h('div', { class: 'small' }, tx(ctx.env, foot.text)) : null),
+      has(foot.text) ? h('div', { class: 'small', ...ed(ctx, 'navigation.footer.text') }, tx(ctx.env, foot.text)) : null),
     columns));
 }
 
@@ -102,5 +107,5 @@ export function renderFooter(doc, env) {
 export function renderAnnouncement(doc, env) {
   const a = doc?.settings?.announcement;
   if (!a || a.enabled !== true) return null;
-  return announcementStrip(chromeCtx(doc, env, 'settings'), a, { class: 'site-announcement', role: 'region', 'aria-label': 'Announcement' }, 'announcement.text');
+  return announcementStrip(chromeCtx(doc, env), a, { class: 'site-announcement', role: 'region', 'aria-label': 'Announcement' }, 'settings.announcement.text');
 }

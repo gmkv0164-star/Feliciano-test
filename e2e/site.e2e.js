@@ -150,8 +150,9 @@ const XSS = '<img src=x onerror="window.__xss=1">';
   await frame.waitForSelector('.hero .lead.edit-selected', { timeout: 5000 });
   assert.equal(await frame.locator('.edit-selected').count(), 1, 'one element is outlined');
 
-  // An internal link asks the parent to switch pages; the frame itself stays put.
-  await frame.locator('.main-nav a', { hasText: 'Menu' }).first().click();
+  // An internal link asks the parent to switch pages; the frame itself stays put. (Header nav items
+  // are editable text in the preview, so a menu category card is the link clicked here.)
+  await frame.locator('a.cat-card').first().click();
   await pv.waitForFunction(() => window.__msgs.some((m) => m && m.type === 'navigate'), null, { timeout: 5000 });
   const nav = await pv.evaluate(() => window.__msgs.filter((m) => m.type === 'navigate').pop());
   assert.equal(nav.pageId, doc.pages.find((p) => p.systemKey === 'menu').id, 'navigate names the menu page');
@@ -259,13 +260,28 @@ const XSS = '<img src=x onerror="window.__xss=1">';
     assert.deepEqual(await rowTypes(ed), ['hero', 'infoBand', 'faq', ...home.slice(2)], 'the hidden copy was deleted');
 
     // 6. Device widths.
-    assert.equal(Math.round((await ed.locator('iframe.se-frame').boundingBox()).width), 1280, 'desktop width');
+    const frameWidth = () => ed.locator('iframe.se-frame').evaluate((el) => el.offsetWidth);
+    const canvasScrolls = () => ed.locator('.se-canvas').evaluate((el) => el.scrollWidth > el.clientWidth);
+    assert.equal(await frameWidth(), 1280, 'desktop width');
+    assert.equal(await canvasScrolls(), false, 'the desktop frame is scaled to fit: no horizontal scroll');
     await ed.screenshot({ path: `${SHOTS}/editor_desktop.png` });
     await ed.getByRole('button', { name: 'Mobile', exact: true }).click();
     assert.equal(await ed.getByRole('button', { name: 'Mobile', exact: true }).getAttribute('aria-pressed'), 'true');
-    assert.equal(Math.round((await ed.locator('iframe.se-frame').boundingBox()).width), 390, 'mobile width');
+    assert.equal(await ed.getByRole('button', { name: 'Desktop', exact: true }).getAttribute('aria-pressed'), 'false');
+    assert.equal(await frameWidth(), 390, 'mobile width');
+    assert.equal(await canvasScrolls(), false, 'no horizontal scroll on mobile');
     await ed.screenshot({ path: `${SHOTS}/editor_mobile.png` });
+    await ed.getByRole('button', { name: 'Tablet', exact: true }).click();
+    assert.equal(await frameWidth(), 820, 'tablet width');
     await ed.getByRole('button', { name: 'Desktop', exact: true }).click();
+
+    // Site-wide text: clicking the "Menu" header item in the (scaled) frame opens Site settings on its label.
+    await ef.locator('.main-nav a', { hasText: 'Menu' }).first().click();
+    await ed.waitForFunction(() => document.activeElement?.getAttribute('data-path') === 'navigation.header.0.label', null, { timeout: 5000 });
+    assert.equal(await ed.evaluate(() => document.activeElement.value), 'Menu', 'the nav label input is focused');
+    assert.equal((await ed.locator('.se-right .se-title').first().innerText()).trim(), 'Site settings');
+    assert.ok(await ef.locator('.main-nav a.edit-selected').count(), 'the nav item is outlined');
+    assert.ok(ef.url().endsWith('/site/preview.html'), 'the frame did not navigate');
 
     // 7. Publish: the dialog saves first, then the public site shows the new heading.
     await ed.getByRole('button', { name: 'Publish', exact: true }).click();
@@ -302,6 +318,28 @@ const XSS = '<img src=x onerror="window.__xss=1">';
     await tabB.locator('dialog.dlg[open]').getByRole('button', { name: 'Load it' }).click();
     await waitStatus(tabB, 'Saved');
     await bf.waitForSelector('.hero .h1-b:has-text("Tab A line two")', { timeout: 5000 });
+
+    // Discard from a stale, clean tab: nothing is discarded, and "Keep my version" really saves
+    // tab B's document (a PUT even though tab B has no unsaved edits).
+    await ef.locator('.hero .h1-b').click();
+    await ed.waitForFunction(() => document.activeElement?.labels?.[0]?.textContent.startsWith('Heading line 2'), null, { timeout: 5000 });
+    await ed.locator(':focus').fill('Tab A again');
+    await ed.getByRole('button', { name: 'Save draft' }).click();
+    await waitStatus(ed, 'Saved');
+    await tabB.getByRole('button', { name: 'Discard', exact: true }).click();
+    await tabB.locator('dialog.dlg[open]').getByRole('button', { name: 'Discard changes' }).click();
+    await waitStatus(tabB, 'Conflict');
+    const ddlg = tabB.locator('dialog.dlg[open]');
+    await ddlg.getByText(/Nothing was discarded/).waitFor({ timeout: 5000 });
+    const puts = [];
+    tabB.on('request', (r) => { if (r.method() === 'PUT' && r.url().endsWith('/api/m/site/draft')) puts.push(r.url()); });
+    await ddlg.getByRole('button', { name: 'Keep my version' }).click();
+    await tabB.locator('dialog.dlg[open]').getByText('Home: changed hero (headingLine2)').waitFor({ timeout: 5000 });
+    await tabB.locator('dialog.dlg[open]').getByRole('button', { name: 'Save my version' }).click();
+    await waitStatus(tabB, 'Saved');
+    assert.equal(puts.length, 1, 'keeping my version sends one PUT');
+    const kept = await tabB.evaluate(async () => (await (await fetch('/api/m/site/draft')).json()).document.pages[0].sections[0].settings.headingLine2);
+    assert.equal(kept, 'Tab A line two', 'the server draft holds the version tab B kept');
     await tabB.close();
   } finally {
     // Put the published site back as it was, so the suite can run again on the same server.
