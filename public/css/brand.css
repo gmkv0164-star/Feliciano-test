@@ -1,13 +1,14 @@
 /* Feliciano's Trays & Coffee Bar - shared design tokens and components.
    Colours are sampled from the supplied logo and menu artwork. */
 :root {
-  --green-900: #2b4130; --green-800: #35503a; --green-700: #3f5b40; --green-600: #4d6e4e; --green-200: #c9d8c6; --green-100: #e3ebe1; --green-50: #f1f5ef;
-  --cream: #fdf4e3; --paper: #fffcf6; --white: #fff;
-  --amber: #f5a01a; --amber-300: #f8c15d; --amber-100: #fdeccb; --amber-ink: #7a4a00; --clay: #d98236;
-  --ink: #1f2a21; --gray-700: #4a544c; --gray-500: #67716a; --line: #ddd6c3; --line-soft: #ebe5d4;
+  /* Theme tokens: applyTheme() sets the --brand-* properties; the fallbacks are the original colours, so with no theme nothing changes. */
+  --green-900: var(--brand-primary-dark, #2b4130); --green-800: var(--brand-primary-800, #35503a); --green-700: var(--brand-primary, #3f5b40); --green-600: var(--brand-primary-600, #4d6e4e); --green-200: var(--brand-primary-200, #c9d8c6); --green-100: var(--brand-primary-100, #e3ebe1); --green-50: var(--brand-primary-50, #f1f5ef);
+  --cream: var(--brand-background, #fdf4e3); --paper: var(--brand-surface, #fffcf6); --white: #fff;
+  --amber: var(--brand-accent, #f5a01a); --amber-300: var(--brand-accent-300, #f8c15d); --amber-100: var(--brand-accent-100, #fdeccb); --amber-ink: var(--brand-accent-ink, #7a4a00); --clay: #d98236;
+  --ink: var(--brand-text, #1f2a21); --gray-700: #4a544c; --gray-500: var(--brand-muted, #67716a); --line: #ddd6c3; --line-soft: #ebe5d4;
   --danger: #b3261e; --danger-100: #fbe4e2; --blue: #2c5c8a; --blue-100: #dfeaf5; --ok-100: #e0f0df;
-  --font-display: "Libre Baskerville", Baskerville, "Baskerville Old Face", "Palatino Linotype", Palatino, Georgia, serif;
-  --font-ui: Poppins, "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: var(--brand-font-display, "Libre Baskerville", Baskerville, "Baskerville Old Face", "Palatino Linotype", Palatino, Georgia, serif);
+  --font-ui: var(--brand-font-ui, Poppins, "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif);
   --radius: 14px; --radius-sm: 9px; --shadow: 0 1px 2px rgb(31 42 33 / .06), 0 8px 24px rgb(31 42 33 / .08); --shadow-lg: 0 18px 50px rgb(20 30 22 / .28);
   --ease: cubic-bezier(.2, .7, .2, 1);
 }
