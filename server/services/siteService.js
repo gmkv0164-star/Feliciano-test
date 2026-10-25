@@ -19,7 +19,7 @@ const requireConfirm = (confirm) => { if (confirm !== true) throw validation({ c
 /** A positive integer id from a number or a digit string, otherwise null. */
 const toId = (v) => {
   const n = typeof v === 'string' && /^\d{1,10}$/.test(v) ? Number(v) : v;
-  return Number.isInteger(n) && n > 0 ? n : null;
+  return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : null;
 };
 /** A whole number clamped to [min, max]; anything unreadable becomes `fallback`. */
 const clampInt = (v, fallback, min, max) => {
@@ -229,8 +229,8 @@ class SiteService {
       const rev = await this.repo.insertRevision(t, { json: JSON.stringify(doc), summary, kind, sourceRevisionId: restoredFrom, actorId: actor.AccountId });
       // 7. Move the pointer.
       await this.repo.setPointer(t, rev.RevisionId);
-      // 8. Rebase the draft on the new revision.
-      const changed = await this.repo.updateDraft(t, { json: draft.DocumentJson, baseVersion: draft.Version, baseRevisionId: rev.RevisionId, restoredFrom: null, actorId: actor.AccountId });
+      // 8. Rebase the draft on the new revision. It stores the validated document, the same JSON the revision holds.
+      const changed = await this.repo.updateDraft(t, { json: JSON.stringify(doc), baseVersion: draft.Version, baseRevisionId: rev.RevisionId, restoredFrom: null, actorId: actor.AccountId });
       if (changed === 0) throw draftConflict(await this.repo.getDraft(t, {}));
       // 9. Record which media the revision uses.
       await this.repo.replaceUsage(t, 'revision', rev.RevisionId, refs);

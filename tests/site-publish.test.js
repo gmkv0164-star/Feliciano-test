@@ -95,6 +95,10 @@ test('publish with stale expectedRevisionId → 409 PUBLISH_CONFLICT', async () 
   const d = await edit(w, (doc) => { doc.settings.tagline = 'Two'; });
   await rejects(w.site.publish(actor, { draftVersion: d.version, expectedRevisionId: first.publishedRevisionId, confirm: true }), 409, 'PUBLISH_CONFLICT');
   assert.equal((await w.base.listRevisions(null, { page: 1, pageSize: 10 })).total, 2);
+  const after = await w.site.getDraft();
+  assert.equal(after.version, d.version);
+  assert.equal(after.baseRevisionId, d.baseRevisionId);
+  assert.equal(w.audit.entries.filter((x) => x.action === 'site.publish').length, 1, 'only the first publish was audited');
 });
 
 test('publish of an invalid draft → 400 VALIDATION_FAILED; pointer unchanged', async () => {
@@ -132,6 +136,32 @@ test('failure after revision insert rolls back everything', async () => {
   assert.equal(w.audit.entries.length, auditBefore);
   assert.deepEqual(w.base.usage('revision', 2), []);
 });
+
+// A failure at the very end (after the pointer moved) must leave no trace anywhere.
+for (const [label, wrap] of [
+  ['audit.record throws', null],
+  ['replaceUsage throws', (base) => ({ ...base, async replaceUsage(exec, scope, ...rest) { if (scope === 'revision' && rest[0] !== 1) throw new Error('usage write failed'); return base.replaceUsage(exec, scope, ...rest); } })],
+]) {
+  test(`late failure (${label}) rolls back revision, pointer, draft and audit`, async () => {
+    const w = world(wrap || undefined);
+    const d = await edit(w, (doc) => { doc.settings.tagline = 'Never live'; });
+    const auditBefore = w.audit.snapshot();
+    const usageBefore = w.base.usage('revision', 2);
+    if (!wrap) {
+      const real = w.audit.record.bind(w.audit);
+      w.audit.record = async (t, e) => { if (e.action === 'site.publish') { await real(t, e); throw new Error('audit write failed'); } return real(t, e); };
+    }
+    await assert.rejects(publishNow(w), /audit write failed|usage write failed/);
+    assert.equal((await w.base.listRevisions(null, { page: 1, pageSize: 10 })).total, 1);
+    assert.equal(await w.base.getPointer(null, {}), d.publishedRevisionId);
+    const after = await w.site.getDraft();
+    assert.equal(after.version, d.version);
+    assert.equal(after.baseRevisionId, d.baseRevisionId);
+    assert.deepEqual(after.document, d.document);
+    assert.deepEqual(w.audit.entries, auditBefore);
+    assert.deepEqual(w.base.usage('revision', 2), usageBefore);
+  });
+}
 
 test('publish refuses archived or missing media', async () => {
   const w = world();
@@ -233,6 +263,8 @@ test('listRevisions pages newest first with a current marker; getRevision return
   assert.equal(one.document.settings.tagline, 'Two');
   await rejects(w.site.getRevision(9999), 404, 'NOT_FOUND');
   await rejects(w.site.getRevision('abc'), 404, 'NOT_FOUND');
+  await rejects(w.site.getRevision(2147483648), 404, 'NOT_FOUND');
+  await rejects(w.site.getRevision('9999999999'), 404, 'NOT_FOUND');
 });
 
 test('restore and publish require confirm:true', async () => {
