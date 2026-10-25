@@ -1,0 +1,59 @@
+/* Live website editor: settings panel and field controls. Everything is scoped under .site-editor
+   and builds on the field, button and tab styles of brand.css. */
+
+.site-editor .se-panel,
+.site-editor.se-panel { display: grid; gap: .25rem; padding: 1rem; background: var(--paper); color: var(--ink); min-width: 0; }
+.site-editor .se-title { margin: 0 0 .5rem; font-size: 1.15rem; }
+.site-editor .se-note { margin: 0 0 .75rem; padding: .6rem .8rem; border-radius: var(--radius-sm); background: var(--blue-100); color: #1d3f61; font-size: .88rem; }
+
+/* Groups and nested groups */
+.site-editor .se-group { margin: 0 0 1rem; padding: .75rem .85rem .25rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--white); min-width: 0; }
+.site-editor .se-group > legend { padding: 0 .35rem; font-weight: 700; font-size: .9rem; color: var(--green-900); }
+.site-editor .se-group .se-group { background: var(--paper); border-color: var(--line-soft); }
+.site-editor .se-group-body { display: grid; gap: 0; }
+.site-editor .se-field { margin-bottom: .85rem; min-width: 0; }
+.site-editor .se-field label { font-size: .88rem; }
+.site-editor .se-check { margin-bottom: .85rem; }
+.site-editor .se-check .field-check label { font-weight: 600; font-size: .88rem; }
+.site-editor .se-counter { justify-self: end; font-variant-numeric: tabular-nums; }
+.site-editor textarea { resize: vertical; }
+
+/* Lists and their items */
+.site-editor .se-items { display: grid; gap: .6rem; }
+.site-editor .se-item { margin: 0; padding: .6rem .7rem .4rem; border: 1px dashed var(--line); border-radius: var(--radius-sm); background: var(--paper); min-width: 0; }
+.site-editor .se-item > legend { padding: 0 .3rem; font-weight: 600; font-size: .85rem; color: var(--gray-700); }
+.site-editor .se-item-name { font-weight: 400; color: var(--gray-500); }
+.site-editor .se-item-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; margin: .1rem 0 .3rem; }
+.site-editor .se-list-foot { display: flex; gap: .5rem; align-items: center; margin: .6rem 0 .5rem; }
+.site-editor .se-count { font-weight: 400; }
+
+/* Rich text blocks */
+.site-editor .se-blocks { display: grid; gap: .6rem; margin-bottom: .6rem; }
+.site-editor .se-flags { display: flex; gap: 1.1rem; margin: -.3rem 0 .6rem; }
+.site-editor .se-flag label { font-weight: 500; font-size: .85rem; }
+.site-editor .se-block-link { display: grid; gap: .3rem; margin-bottom: .4rem; justify-items: start; }
+.site-editor .se-block-link > .se-group { justify-self: stretch; }
+
+/* Media */
+.site-editor .se-media-row { display: flex; gap: .75rem; align-items: center; margin-bottom: .75rem; }
+.site-editor .se-thumb { flex: 0 0 auto; width: 84px; height: 64px; border-radius: 8px; border: 1px solid var(--line); background: var(--cream); display: grid; place-items: center; overflow: hidden; text-align: center; }
+.site-editor .se-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.site-editor .se-thumb .hint { font-size: .72rem; padding: .2rem; }
+.site-editor .se-media-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+
+/* Colour */
+.site-editor .se-color { display: flex; gap: .5rem; align-items: center; }
+.site-editor .se-color .se-hex { flex: 1 1 auto; font-family: ui-monospace, Menlo, Consolas, monospace; text-transform: lowercase; }
+.site-editor .se-color .se-swatch { flex: 0 0 3rem; width: 3rem; padding: .2rem; cursor: pointer; }
+
+/* Tabs */
+.site-editor .se-tabs { margin-bottom: .75rem; }
+.site-editor .se-tabs .tab { padding: .4rem .8rem; font-size: .85rem; }
+.site-editor .se-tab-panel:focus { outline: none; }
+.site-editor .se-home { margin-bottom: .75rem; }
+
+/* Asset chooser dialog */
+.site-editor .se-asset-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: .75rem; }
+.site-editor .se-asset { display: grid; gap: .35rem; width: 100%; padding: .4rem; border: 1.5px solid var(--line); border-radius: var(--radius-sm); background: var(--white); font: inherit; font-size: .8rem; color: var(--ink); cursor: pointer; text-align: center; word-break: break-all; }
+.site-editor .se-asset:hover { border-color: var(--green-600); background: var(--green-50); }
+.site-editor .se-asset img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; display: block; }
