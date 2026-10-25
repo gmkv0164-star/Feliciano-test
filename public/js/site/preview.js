@@ -112,7 +112,10 @@ window.addEventListener('message', (event) => {
     const seq = ++renderSeq;
     menuReady.then(() => {
       if (seq !== renderSeq) return;
-      try { draw(msg); } catch (e) { console.warn('The draft could not be drawn.', e); }
+      try { draw(msg); } catch (e) {
+        mount(main); // never leave a half-drawn page on show
+        console.warn('The draft could not be drawn.', e);
+      }
     });
   } else if (msg.type === 'highlight') {
     if (isId(msg.sectionId) && isPath(msg.path)) highlight(msg.sectionId, msg.path, true);
@@ -140,6 +143,11 @@ window.addEventListener('click', (e) => {
     const href = link.getAttribute('href') || '';
     if (href.startsWith('#/')) navigate(href);
   }
+}, true);
+// A middle click (or any non-primary button) on a link would open it in a new tab: refuse that too.
+window.addEventListener('auxclick', (e) => {
+  const target = e.target instanceof Element ? e.target : null;
+  if (target && target.closest('a[href]')) { e.preventDefault(); e.stopPropagation(); }
 }, true);
 window.addEventListener('submit', (e) => { e.preventDefault(); e.stopPropagation(); }, true);
 
