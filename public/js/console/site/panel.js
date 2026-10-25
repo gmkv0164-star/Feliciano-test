@@ -10,6 +10,7 @@ import {
   SECTION_TYPES, STYLE_FIELDS, SYSTEM_PAGES, PAYMENT_METHODS, SLUG_RE, RESERVED_SLUGS, LIMITS, ID_RE, newId, settingsSpec,
 } from '../../site/content/index.js';
 import { fieldControl, focusField, pickAssetMedia } from './fields.js';
+import { guardedEditor, STALE_SECTION, STALE_PAGE } from './fieldkit.js';
 
 export { focusField, pickAssetMedia };
 
@@ -84,8 +85,10 @@ export function sectionPanel(editor, pageId, sectionId, { focusPath, pickMedia =
   }
   const base = `pages.${pi}.sections.${si}`;
   const fixed = FIXED_TYPES.has(section.type);
-  const common = { pickMedia, ops: editor, linkTargets: linkTargets(doc, page), tokens: true };
-  const control = (spec, path, value) => fieldControl(spec, value, { ...common, label: spec.label, path, onChange: (v) => editor.set(path, v) });
+  // Writes go by index: refuse them once the section has moved, so a stale panel never edits another one.
+  const ed = guardedEditor(editor, [[`pages.${pi}.id`, pageId], [`${base}.id`, sectionId]], STALE_SECTION);
+  const common = { pickMedia, ops: ed, linkTargets: linkTargets(doc, page), tokens: true };
+  const control = (spec, path, value) => fieldControl(spec, value, { ...common, label: spec.label, path, onChange: (v) => ed.set(path, v) });
 
   const { el } = panelRoot(def.label, 'section');
   if (fixed) append(el, note(`This section shows the ${page.title} page itself. Its content is managed by the system page; only its spacing can be changed here.`));
@@ -105,7 +108,7 @@ export function sectionPanel(editor, pageId, sectionId, { focusPath, pickMedia =
     path: hiddenPath,
     disabled: fixed,
     help: fixed ? 'A system section cannot be hidden.' : 'Hidden sections stay in the draft but are not shown on the site.',
-    onChange: (v) => { if (!!editor.get(hiddenPath) !== v) editor.toggleHidden(pageId, sectionId); },
+    onChange: (v) => { if (!!ed.get(hiddenPath) !== v) ed.toggleHidden(pageId, sectionId); },
   })));
 
   focusWhenMounted(el, focusPath);
@@ -127,8 +130,9 @@ export function pagePanel(editor, pageId, { pickMedia = pickAssetMedia, focusPat
   if (!page) { const { el } = panelRoot('Page settings', 'page'); return append(el, note('This page no longer exists.')); }
   const base = `pages.${pi}`;
   const system = page.kind === 'system';
-  const set = (path) => (v) => editor.set(path, v);
-  const ctl = (spec, path, more = {}) => fieldControl(spec, editor.get(path), { pickMedia, ops: editor, label: spec.label, path, onChange: set(path), ...more });
+  const ed = guardedEditor(editor, [[`${base}.id`, pageId]], STALE_PAGE);
+  const set = (path) => (v) => ed.set(path, v);
+  const ctl = (spec, path, more = {}) => fieldControl(spec, editor.get(path), { pickMedia, ops: ed, label: spec.label, path, onChange: set(path), ...more });
 
   const { el } = panelRoot('Page settings', 'page');
   if (system) append(el, note('This is a system page: its address is fixed and it is always published.'));
@@ -143,7 +147,7 @@ export function pagePanel(editor, pageId, { pickMedia = pickAssetMedia, focusPat
     const err = h('div', { class: 'field-error', role: 'alert' });
     append(homeArea, h('button', {
       type: 'button', class: 'btn btn-ghost btn-sm', 'data-path': 'settings.homepageId',
-      onClick: () => { try { editor.set('settings.homepageId', pageId); renderHome(); } catch (e) { err.textContent = e.message; } },
+      onClick: () => { try { ed.set('settings.homepageId', pageId); renderHome(); } catch (e) { err.textContent = e.message; } },
     }, 'Set as homepage'), err);
   };
 
@@ -152,12 +156,12 @@ export function pagePanel(editor, pageId, { pickMedia = pickAssetMedia, focusPat
     ctl(str('Address (slug)', 60, { required: !system }), `${base}.slug`, {
       disabled: system,
       help: system ? 'The address of a system page cannot change.' : `Shown as #/p/${page.slug}. Lowercase letters, numbers and single hyphens.`,
-      onChange: (v) => { const s = v.trim(); checkSlug(editor.doc, editor.page(pageId), s); editor.set(`${base}.slug`, s); },
+      onChange: (v) => { const s = v.trim(); checkSlug(editor.doc, editor.page(pageId), s); ed.set(`${base}.slug`, s); },
     }),
     ctl(choice('Status', system ? ['published'] : ['published', 'hidden', 'archived']), `${base}.status`, {
       disabled: system,
       help: system ? 'System pages are always published.' : 'Hidden and archived pages are not shown on the site.',
-      onChange: (v) => { editor.setPageStatus(pageId, v); renderHome(); },
+      onChange: (v) => { ed.setPageStatus(pageId, v); renderHome(); },
     }),
     homeArea));
 

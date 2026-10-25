@@ -113,7 +113,7 @@ test('linkDefault gives a valid starting link for each kind', async () => {
   const targets = { pages: [{ id: 'pghome01', title: 'Home' }], sections: [{ id: 'sechero1', label: 'Hero' }] };
   assert.deepEqual(linkDefault('page', targets), { kind: 'page', pageId: 'pghome01' });
   assert.deepEqual(linkDefault('system', targets), { kind: 'system', key: 'home' });
-  assert.deepEqual(linkDefault('url', targets), { kind: 'url', href: 'https://' });
+  assert.deepEqual(linkDefault('url', targets), { kind: 'url', href: '' });
   assert.deepEqual(linkDefault('anchor', targets), { kind: 'anchor', sectionId: 'sechero1' });
   assert.equal(linkDefault('anchor', { pages: [], sections: [] }), null);
   assert.equal(linkDefault('', targets), null);
@@ -140,4 +140,50 @@ test('starterValue builds a value that satisfies required fields and keeps defau
   assert.equal(starterValue({ type: 'link' }), undefined);
   // video source: required enum gets its first value
   assert.deepEqual(starterValue(SECTION_TYPES.video.fields.source), { kind: 'media' });
+});
+
+test('guardedEditor: a stale panel writer throws after the section moves and changes nothing', async () => {
+  const { guardedEditor, STALE_SECTION } = await load();
+  const { createEditor } = await import('../public/js/console/site/model.js');
+  const { defaultSite } = await import('../public/js/site/content/index.js');
+  const ed = createEditor(defaultSite());
+  const base = 'pages.0.sections.0';
+  const g = guardedEditor(ed, [['pages.0.id', 'pghome01'], [`${base}.id`, 'sechero1']], STALE_SECTION);
+  g.set(`${base}.settings.headingLine1`, 'Fresh');
+  assert.equal(ed.get(`${base}.settings.headingLine1`), 'Fresh');
+  ed.moveSection('pghome01', 'sechero1', 3);
+  const snapshot = JSON.stringify(ed.doc);
+  assert.throws(() => g.set(`${base}.settings.headingLine1`, 'Wrong'), { message: STALE_SECTION });
+  assert.throws(() => g.addItem(`${base}.settings.items`), { message: STALE_SECTION });
+  assert.throws(() => g.removeItem(`${base}.settings.items`, 0), { message: STALE_SECTION });
+  assert.throws(() => g.moveItem(`${base}.settings.items`, 0, 1), { message: STALE_SECTION });
+  assert.throws(() => g.toggleHidden('pghome01', 'sechero1'), { message: STALE_SECTION });
+  assert.equal(JSON.stringify(ed.doc), snapshot);
+  assert.equal(g.get(`${base}.id`), ed.get(`${base}.id`), 'reads pass through');
+  ed.undo();
+  g.set(`${base}.settings.headingLine1`, 'Back');
+  assert.equal(ed.get(`${base}.settings.headingLine1`), 'Back');
+});
+
+test('guardedEditor guards page writes by page id', async () => {
+  const { guardedEditor, STALE_PAGE } = await load();
+  const { createEditor } = await import('../public/js/console/site/model.js');
+  const { defaultSite } = await import('../public/js/site/content/index.js');
+  const ed = createEditor(defaultSite());
+  const g = guardedEditor(ed, [['pages.1.id', 'pgmenu01']], STALE_PAGE);
+  ed.movePage('pgmenu01', 4);
+  const snapshot = JSON.stringify(ed.doc);
+  assert.throws(() => g.set('pages.1.title', 'X'), { message: STALE_PAGE });
+  assert.throws(() => g.setPageStatus('pgmenu01', 'published'), { message: STALE_PAGE });
+  assert.equal(JSON.stringify(ed.doc), snapshot);
+});
+
+test('fieldWarning reports the validator message for the field or one inside it', async () => {
+  const { fieldWarning } = await load();
+  assert.equal(fieldWarning({ type: 'string', required: true, max: 60 }, '  ', 'a.b'), 'This field is required.');
+  assert.equal(fieldWarning({ type: 'string', max: 60 }, 'ok', 'a.b'), '');
+  assert.match(fieldWarning({ type: 'link' }, { kind: 'url', href: '' }, 'a.link'), /Choose a link|https/);
+  assert.match(fieldWarning({ type: 'link' }, { kind: 'url', href: 'ftp://x' }, 'a.link'), /https:\/\//);
+  assert.equal(fieldWarning({ type: 'link' }, null, 'a.link'), '');
+  assert.equal(fieldWarning({ type: 'color' }, '#abcdef', 'c'), '');
 });

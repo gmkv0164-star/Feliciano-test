@@ -1,7 +1,7 @@
 // Pure helpers for the editor's settings panel: dotted paths, the rich text <-> textarea mapping,
 // colour and number parsing. No DOM, so Node tests can import it.
 
-import { SYSTEM_LINK_KEYS } from '../../site/content/schema.js';
+import { SYSTEM_LINK_KEYS, validateValue } from '../../site/content/schema.js';
 
 const LIST_BLOCKS = new Set(['ul', 'ol']);
 
@@ -88,7 +88,7 @@ export function linkDefault(kind, targets = {}) {
   switch (kind) {
     case 'page': return targets.pages?.length ? { kind, pageId: targets.pages[0].id } : null;
     case 'system': return { kind, key: SYSTEM_LINK_KEYS[0] };
-    case 'url': return { kind, href: 'https://' };
+    case 'url': return { kind, href: '' };
     case 'anchor': return targets.sections?.length ? { kind, sectionId: targets.sections[0].id } : null;
     default: return null;
   }
@@ -120,4 +120,38 @@ export function starterValue(spec) {
     case 'list': return [];
     default: return undefined;
   }
+}
+
+/** The validator's message for `path` or a value inside it ('' when the value is fine). Never throws. */
+export function fieldWarning(spec, value, path) {
+  const errors = {};
+  validateValue(spec, value, path, errors);
+  const key = Object.keys(errors).find((k) => k === path || k.startsWith(`${path}.`));
+  return key ? errors[key] : '';
+}
+
+export const STALE_SECTION = 'This panel is out of date — reselect the section.';
+export const STALE_PAGE = 'This panel is out of date — reselect the page.';
+
+/**
+ * Wraps an editor for a panel that addresses the document by index. Before every write it checks each
+ * `[path, id]` anchor (for example `pages.0.sections.2.id` must still be the panel's section id) and throws
+ * `message` when one no longer matches, so a stale panel can never edit a different section or page.
+ */
+export function guardedEditor(editor, anchors, message = STALE_SECTION) {
+  const check = () => {
+    for (const [path, id] of anchors) if (editor.get(path) !== id) throw new Error(message);
+  };
+  const write = (name) => (...args) => { check(); return editor[name](...args); };
+  return {
+    get doc() { return editor.doc; },
+    get: (path) => editor.get(path),
+    page: (id) => editor.page(id),
+    set: write('set'),
+    addItem: write('addItem'),
+    removeItem: write('removeItem'),
+    moveItem: write('moveItem'),
+    toggleHidden: write('toggleHidden'),
+    setPageStatus: write('setPageStatus'),
+  };
 }

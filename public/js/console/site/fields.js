@@ -26,7 +26,7 @@ import { SYSTEM_LINK_KEYS, RICH_BLOCKS, LIMITS } from '../../site/content/schema
 import { TEXT_TOKENS } from '../../site/content/registry.js';
 import { mediaSrc } from '../../site/render/links.js';
 import {
-  joinPath, nearestPath, blockToEditable, editableToBlock, normalizeHex, parseIntField, counterText, linkDefault, starterValue,
+  joinPath, nearestPath, blockToEditable, editableToBlock, normalizeHex, parseIntField, counterText, linkDefault, starterValue, fieldWarning,
 } from './fieldkit.js';
 
 let seq = 0;
@@ -47,7 +47,6 @@ const LINK_KINDS = [
 const LINK_FIELD = { page: 'pageId', system: 'key', url: 'href', anchor: 'sectionId' };
 const SYSTEM_LABELS = { home: 'Home', menu: 'Menu', weekly: 'Weekly meals', login: 'Sign in', register: 'Create account', orders: 'Your orders', account: 'Your account', cart: 'Cart' };
 const BLOCK_LABELS = { p: 'Paragraph', h2: 'Heading', h3: 'Small heading', ul: 'Bulleted list', ol: 'Numbered list', quote: 'Quote' };
-const URL_RE = /^(?:https:\/\/|tel:|mailto:)/;
 
 const humanize = (v) => String(v).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
 
@@ -87,9 +86,17 @@ export function pickAssetMedia() {
 
 function errorEl(id) { return h('div', { class: 'field-error', id: `${id}-err`, role: 'alert' }); }
 
-/** Calls `apply(v)`; on a throw shows the message in `err` and returns false. */
-function attempt(apply, err, v) {
-  try { apply(v); err.textContent = ''; return true; } catch (e) { err.textContent = msgOf(e); return false; }
+/**
+ * Calls `apply(v)`; on a throw shows the message in `err` and returns false. After a successful change
+ * the field is checked with the shared validator (when `spec` is given) and any problem is shown as a
+ * non-blocking warning: the value stays applied, the publish check will report it too.
+ */
+function attempt(apply, err, v, spec, path) {
+  try { apply(v); } catch (e) { err.textContent = msgOf(e); err.classList.remove('se-warn'); return false; }
+  const warning = spec ? fieldWarning(spec, v, path) : '';
+  err.textContent = warning;
+  err.classList.toggle('se-warn', !!warning);
+  return true;
 }
 
 function labelEl(id, text, spec) {
@@ -106,7 +113,7 @@ function hintText(spec, opts, isText) {
 
 /** Options for nested controls: same media picker, ops and targets; own label, path and onChange. */
 function childOpts(opts, label, path, onChange) {
-  return { ...opts, label, path, onChange, help: undefined, counter: false, optionLabels: undefined };
+  return { ...opts, label, path, onChange, help: undefined, counter: false, optionLabels: undefined, onRemove: undefined };
 }
 
 // ---------- entry point ----------
@@ -143,7 +150,7 @@ function textControl(spec, value, opts) {
   describe(input, id, !!help);
   input.addEventListener('input', () => {
     if (counter) counter.textContent = counterText(input.value, max);
-    attempt(opts.onChange, err, input.value);
+    attempt(opts.onChange, err, input.value, spec, opts.path);
   });
   return h('div', { class: 'field se-field' }, labelEl(id, opts.label, spec), input, counter, help ? h('div', { class: 'hint', id: `${id}-help` }, help) : null, err);
 }
@@ -166,7 +173,7 @@ function enumControl(spec, value, opts) {
   select.addEventListener('change', () => {
     const v = select.value === '' ? undefined : select.value;
     // A choice that was refused goes back, so the control never shows a value the document does not hold.
-    if (attempt(opts.onChange, err, v)) last = select.value; else select.value = last;
+    if (attempt(opts.onChange, err, v, spec, opts.path)) last = select.value; else select.value = last;
   });
   return h('div', { class: 'field se-field' }, labelEl(id, opts.label, spec), select, help ? h('div', { class: 'hint', id: `${id}-help` }, help) : null, err);
 }
@@ -177,7 +184,7 @@ function boolControl(spec, value, opts) {
   const help = hintText(spec, opts, false);
   const err = errorEl(id);
   describe(box, id, !!help);
-  box.addEventListener('change', () => { if (!attempt(opts.onChange, err, box.checked)) box.checked = !box.checked; });
+  box.addEventListener('change', () => { if (!attempt(opts.onChange, err, box.checked, spec, opts.path)) box.checked = !box.checked; });
   return h('div', { class: 'se-field se-check' },
     h('div', { class: 'field-check' }, box, labelEl(id, opts.label, spec)),
     help ? h('div', { class: 'hint', id: `${id}-help` }, help) : null, err);
@@ -192,7 +199,7 @@ function intControl(spec, value, opts) {
   input.addEventListener('input', () => {
     const r = parseIntField(input.value, spec);
     if (r.error) { err.textContent = r.error; return; }
-    attempt(opts.onChange, err, r.value);
+    attempt(opts.onChange, err, r.value, spec, opts.path);
   });
   return h('div', { class: 'field se-field' }, labelEl(id, opts.label, spec), input, help ? h('div', { class: 'hint', id: `${id}-help` }, help) : null, err);
 }
@@ -210,13 +217,13 @@ function colorControl(spec, value, opts) {
     const v = normalizeHex(swatch.value);
     if (!v) return;
     text.value = v;
-    attempt(opts.onChange, err, v);
+    attempt(opts.onChange, err, v, spec, opts.path);
   });
   text.addEventListener('input', () => {
     const v = normalizeHex(text.value);
     if (!v) { err.textContent = 'Use a colour like #3f5b40.'; return; }
     swatch.value = v;
-    attempt(opts.onChange, err, v);
+    attempt(opts.onChange, err, v, spec, opts.path);
   });
   text.addEventListener('blur', () => { const v = normalizeHex(text.value); if (v) text.value = v; });
   return h('div', { class: 'field se-field' }, labelEl(id, opts.label, spec), h('div', { class: 'se-color' }, text, swatch), err);
@@ -234,7 +241,7 @@ function linkControl(spec, value, opts) {
     h('option', { value: '' }, spec.required ? 'Choose…' : 'No link'),
     LINK_KINDS.map(([k, l]) => h('option', { value: k, selected: link?.kind === k }, l)));
   describe(kind, id, false);
-  const apply = (v) => { if (attempt(opts.onChange, err, v)) { link = v; return true; } return false; };
+  const apply = (v) => { if (attempt(opts.onChange, err, v, spec, opts.path)) { link = v; return true; } return false; };
 
   function renderSecond() {
     clear(second);
@@ -246,7 +253,7 @@ function linkControl(spec, value, opts) {
     if (link.kind === 'url') {
       control = h('input', { id: sid, type: 'text', inputmode: 'url', maxlength: LIMITS.href, value: link.href ?? '', 'data-path': path, disabled: opts.disabled, placeholder: 'https://' });
       control.addEventListener('input', () => {
-        if (apply({ kind: 'url', href: control.value }) && !URL_RE.test(control.value)) err.textContent = 'Use an https://, tel: or mailto: address.';
+        apply({ kind: 'url', href: control.value });
       });
     } else {
       const choices = link.kind === 'page' ? targets.pages.map((p) => [p.id, p.title])
@@ -284,7 +291,11 @@ function mediaControl(spec, value, opts) {
   const err = errorEl(id);
   const thumb = h('div', { class: 'se-thumb' });
   const altInput = h('input', { id, type: 'text', maxlength: LIMITS.alt, 'data-path': joinPath(opts.path, 'alt'), disabled: opts.disabled || !media, value: media?.alt ?? '' });
-  const remove = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', disabled: opts.disabled || !media, onClick: () => { if (attempt(opts.onChange, err, null)) { media = null; refresh(); } } }, 'Remove');
+  const remove = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', disabled: opts.disabled || !media, onClick: () => {
+    // Inside a list the item itself goes (with the list's confirm), never leaving an empty slot.
+    if (typeof opts.onRemove === 'function') { opts.onRemove(); return; }
+    if (attempt(opts.onChange, err, null, spec, opts.path)) { media = null; refresh(); }
+  } }, 'Remove');
   const choose = h('button', {
     type: 'button', class: 'btn btn-ghost btn-sm', 'data-path': opts.path, disabled: opts.disabled,
     onClick: async () => {
@@ -293,7 +304,7 @@ function mediaControl(spec, value, opts) {
       if (!picked) return;
       const next = { ...picked };
       if (media?.alt && !next.alt) next.alt = media.alt;
-      if (attempt(opts.onChange, err, next)) { media = next; refresh(); }
+      if (attempt(opts.onChange, err, next, spec, opts.path)) { media = next; refresh(); }
     },
   }, 'Choose…');
   describe(altInput, id, false);
@@ -301,7 +312,7 @@ function mediaControl(spec, value, opts) {
     if (!media) return;
     const next = { ...media };
     if (altInput.value) next.alt = altInput.value; else delete next.alt;
-    if (attempt(opts.onChange, err, next)) media = next;
+    if (attempt(opts.onChange, err, next, spec, opts.path)) media = next;
   });
   function refresh() {
     const src = mediaSrc(media);
@@ -326,7 +337,7 @@ function richtextControl(spec, value, opts) {
   let blocks = (Array.isArray(value) ? value : []).map(blockToEditable);
   const err = errorEl(id);
   const list = h('div', { class: 'se-blocks' });
-  const emit = () => attempt(opts.onChange, err, blocks.map(editableToBlock));
+  const emit = () => attempt(opts.onChange, err, blocks.map(editableToBlock), spec, opts.path);
   const addBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-path': opts.path, disabled: opts.disabled, onClick: () => { blocks.push({ type: 'p', text: '', bold: false, italic: false, link: null }); emit(); render(blocks.length - 1); } }, '+ Add block');
 
   function blockRow(b, i) {
@@ -413,7 +424,7 @@ function objectControl(spec, value, opts) {
     if (current === undefined && !spec.required) {
       append(body, h('button', {
         type: 'button', class: 'btn btn-ghost btn-sm', 'data-path': opts.path, disabled: opts.disabled,
-        onClick: () => { const v = starterValue(spec); if (attempt(opts.onChange, err, v)) { current = v; render(); } },
+        onClick: () => { const v = starterValue(spec); if (attempt(opts.onChange, err, v, spec, opts.path)) { current = v; render(); } },
       }, `+ Add ${String(opts.label).toLowerCase()}`));
       return;
     }
@@ -421,7 +432,7 @@ function objectControl(spec, value, opts) {
     if (!spec.required && !opts.bare) {
       append(body, h('button', {
         type: 'button', class: 'link-btn danger', disabled: opts.disabled,
-        onClick: () => { if (attempt(opts.onChange, err, undefined)) { current = undefined; render(); } },
+        onClick: () => { if (attempt(opts.onChange, err, undefined, spec, opts.path)) { current = undefined; render(); } },
       }, `Remove ${String(opts.label).toLowerCase()}`));
     }
   }
@@ -500,7 +511,7 @@ function listControl(spec, value, opts) {
     const label = `${itemLabel} ${i + 1}`;
     const content = spec.of?.type === 'object'
       ? objectControl(spec.of, item, { ...childOpts(opts, label, ip, setItem), bare: true })
-      : fieldControl(spec.of || {}, item, childOpts(opts, label, ip, setItem));
+      : fieldControl(spec.of || {}, item, { ...childOpts(opts, label, ip, setItem), onRemove: () => remove(i) });
     return h('fieldset', { class: 'se-item', 'data-item': String(i) },
       h('legend', null, label, itemTitle(item) ? h('span', { class: 'se-item-name' }, ` — ${itemTitle(item)}`) : null),
       content,
