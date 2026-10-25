@@ -11,7 +11,7 @@ async function connect(config) {
 async function close() { if (pool) { await pool.close(); pool = undefined; } }
 
 // Typed parameter helpers keep money, dates and ids from being inferred incorrectly.
-const T = { int: sql.Int, big: sql.BigInt, str: (v) => sql.NVarChar(Math.max(1, Math.min(4000, String(v).length || 1))), dec: sql.Decimal(18, 4), bit: sql.Bit, date: sql.Date, dt: sql.DateTime2 };
+const T = { int: sql.Int, big: sql.BigInt, str: (v) => sql.NVarChar(Math.max(1, Math.min(4000, String(v).length || 1))), text: sql.NVarChar(sql.MAX), dec: sql.Decimal(18, 4), bit: sql.Bit, date: sql.Date, dt: sql.DateTime2 };
 
 function bind(request, params = {}) {
   for (const [name, raw] of Object.entries(params)) {

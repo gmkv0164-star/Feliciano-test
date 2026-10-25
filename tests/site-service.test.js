@@ -1,0 +1,226 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { SiteService } = require('../server/services/siteService');
+const { createMemorySiteRepo, createMemoryDb } = require('../server/repositories/memorySiteRepo');
+const { loadContent } = require('../server/services/siteContent');
+
+const actor = { AccountId: 1, Role: 'superadmin', LoginId: 'super.1@gmail.com' };
+
+function world() {
+  const repo = createMemorySiteRepo();
+  const audit = { entries: [], async record(_, e) { this.entries.push(e); } };
+  const db = createMemoryDb(repo);
+  const site = new SiteService({ db, repo, audit });
+  return { repo, audit, db, site };
+}
+
+const rejects = (promise, status, code) => assert.rejects(promise, (e) => {
+  assert.equal(e.status, status);
+  if (code) assert.equal(e.code, code);
+  return true;
+});
+
+/** Puts `doc` live the way a publish would, without the publish service (Task 6). */
+async function publishDirect(w, doc) {
+  const rev = await w.repo.insertRevision(null, { json: JSON.stringify(doc), summary: 'test', kind: 'publish', sourceRevisionId: null, actorId: 1 });
+  await w.repo.setPointer(null, rev.RevisionId);
+  return rev;
+}
+
+test('loadContent is cached and exposes the content model', async () => {
+  const a = await loadContent();
+  const b = await loadContent();
+  assert.equal(a, b);
+  for (const k of ['validateDocument', 'siteDiff', 'diffSummary', 'collectMediaRefs', 'documentWarnings', 'defaultSite']) assert.equal(typeof a[k], 'function', k);
+  assert.ok(a.SECTION_TYPES.hero);
+  assert.ok(a.COPY_KEYS);
+});
+
+test('ensureInitialized creates revision 1, pointer, draft copy, idempotent', async () => {
+  const w = world();
+  await w.site.ensureInitialized(actor);
+  await w.site.ensureInitialized(actor);
+  const fresh = new SiteService({ db: w.db, repo: w.repo, audit: w.audit });
+  await fresh.ensureInitialized();
+  const list = await w.repo.listRevisions(null, { page: 1, pageSize: 10 });
+  assert.equal(list.total, 1);
+  assert.equal(list.rows[0].VersionNo, 1);
+  assert.equal(list.rows[0].Kind, 'initial');
+  assert.equal(list.rows[0].DocumentJson, undefined);
+  const pointer = await w.repo.getPointer(null, {});
+  assert.equal(pointer, list.rows[0].RevisionId);
+  const draft = await w.site.getDraft();
+  const { defaultSite, validateDocument } = await loadContent();
+  assert.deepEqual(draft.document, validateDocument(defaultSite()).value, 'the canonical (cleaned) default site');
+  assert.equal(draft.version, 1);
+  assert.equal(draft.baseRevisionId, pointer);
+  assert.equal(draft.publishedRevisionId, pointer);
+  assert.equal(draft.restoredFromRevisionId, null);
+});
+
+test('saveDraft with stale baseVersion → 409 DRAFT_CONFLICT carrying current version', async () => {
+  const w = world();
+  const { document } = await w.site.getDraft();
+  document.settings.tagline = 'First save';
+  assert.deepEqual(await w.site.saveDraft(actor, { document, baseVersion: 1 }, '127.0.0.1'), { version: 2 });
+  document.settings.tagline = 'Second tab';
+  await assert.rejects(w.site.saveDraft(actor, { document, baseVersion: 1 }, '127.0.0.1'), (e) => {
+    assert.equal(e.status, 409);
+    assert.equal(e.code, 'DRAFT_CONFLICT');
+    assert.equal(e.details.version, 2);
+    assert.ok(e.details.updatedAt);
+    return true;
+  });
+  assert.equal((await w.site.getDraft()).document.settings.tagline, 'First save');
+});
+
+test('saveDraft validates server-side and returns path-keyed errors', async () => {
+  const w = world();
+  const { document } = await w.site.getDraft();
+  document.pages[0].sections[2].settings.heading = 'x'.repeat(81);
+  await assert.rejects(w.site.saveDraft(actor, { document, baseVersion: 1 }), (e) => {
+    assert.equal(e.status, 400);
+    assert.equal(e.code, 'VALIDATION_FAILED');
+    assert.ok(e.details['pages.0.sections.2.settings.heading'], JSON.stringify(e.details));
+    return true;
+  });
+  await rejects(w.site.saveDraft(actor, { document, baseVersion: 'one' }), 400, 'VALIDATION_FAILED');
+  assert.equal((await w.site.getDraft()).version, 1);
+});
+
+test('saveDraft records usage and audits a summary, never the document', async () => {
+  const w = world();
+  w.repo.seedMedia([{ MediaId: 7, ArchivedAt: null }]);
+  const { document } = await w.site.getDraft();
+  document.pages[0].sections[0].settings.images[0] = { mediaId: 7, alt: 'A tray' };
+  document.pages[0].sections[2].settings.heading = 'Who are you feeding?';
+  await w.site.saveDraft(actor, { document, baseVersion: 1 }, '10.0.0.1');
+  assert.deepEqual(w.repo.usage('draft', null), [7]);
+  const e = w.audit.entries.find((x) => x.action === 'site.draft.save');
+  assert.ok(e);
+  assert.equal(e.ip, '10.0.0.1');
+  assert.equal(e.summary.version, 2);
+  assert.match(e.summary.changes, /heading/);
+  const text = JSON.stringify(e.summary);
+  assert.ok(text.length < 2000);
+  assert.ok(!text.includes('"sections"'));
+  assert.ok(!text.includes('Who are you feeding?'));
+});
+
+test('discardDraft requires confirm and resets to published', async () => {
+  const w = world();
+  const { document } = await w.site.getDraft();
+  document.settings.tagline = 'Unpublished idea';
+  await w.site.saveDraft(actor, { document, baseVersion: 1 });
+  await assert.rejects(w.site.discardDraft(actor, { baseVersion: 2 }), (e) => e.status === 400 && e.details.confirm === 'Confirm this action.');
+  await rejects(w.site.discardDraft(actor, { baseVersion: 1, confirm: true }), 409, 'DRAFT_CONFLICT');
+  const r = await w.site.discardDraft(actor, { baseVersion: 2, confirm: true }, '10.0.0.2');
+  assert.equal(r.version, 3);
+  const draft = await w.site.getDraft();
+  const { defaultSite, validateDocument } = await loadContent();
+  assert.deepEqual(draft.document, validateDocument(defaultSite()).value, 'the canonical (cleaned) default site');
+  assert.equal(draft.restoredFromRevisionId, null);
+  assert.ok(w.audit.entries.some((x) => x.action === 'site.draft.discard'));
+});
+
+test('publicSite never contains draft edits', async () => {
+  const w = world();
+  const { document } = await w.site.getDraft();
+  document.pages[0].sections[2].settings.heading = 'Draft-only heading';
+  await w.site.saveDraft(actor, { document, baseVersion: 1 });
+  const pub = await w.site.publicSite();
+  assert.equal(pub.versionNo, 1);
+  assert.equal(pub.document.pages[0].sections[2].settings.heading, 'What are you feeding?');
+  assert.ok(!JSON.stringify(pub).includes('Draft-only heading'));
+});
+
+test('publicSite omits hidden pages and resolves media to /media/<id>', async () => {
+  const w = world();
+  await w.site.ensureInitialized();
+  w.repo.seedMedia([{ MediaId: 5, ArchivedAt: null }, { MediaId: 6, ArchivedAt: new Date() }]);
+  const { defaultSite, validateDocument } = await loadContent();
+  const doc = defaultSite();
+  const seo = { title: '', description: '', image: null, noindex: false };
+  doc.pages.push({ id: 'pgabout1', slug: 'about', title: 'About', kind: 'content', status: 'hidden', seo, sections: [] });
+  doc.pages.push({ id: 'pgold001', slug: 'old', title: 'Old', kind: 'content', status: 'archived', seo, sections: [] });
+  doc.pages.push({ id: 'pgteam01', slug: 'team', title: 'Team', kind: 'content', status: 'published', seo, sections: [] });
+  const hero = doc.pages[0].sections[0].settings;
+  hero.images = [{ mediaId: 5, alt: 'Live tray' }, { mediaId: 6, alt: 'Archived tray' }, { asset: '/assets/dish-lengua.jpg', alt: 'Lengua' }];
+  assert.equal(validateDocument(doc).ok, true, JSON.stringify(validateDocument(doc).errors));
+  const rev = await publishDirect(w, doc);
+
+  const pub = await w.site.publicSite();
+  assert.equal(pub.revisionId, rev.RevisionId);
+  assert.equal(pub.versionNo, 2);
+  const slugs = pub.document.pages.map((p) => p.slug);
+  assert.ok(!slugs.includes('about'));
+  assert.ok(!slugs.includes('old'));
+  assert.ok(slugs.includes('team'));
+  assert.ok(pub.document.pages.some((p) => p.id === pub.document.settings.homepageId));
+  assert.deepEqual(pub.document.pages[0].sections[0].settings.images, [
+    { src: '/media/5', alt: 'Live tray' },
+    { src: '/assets/dish-lengua.jpg', alt: 'Lengua' },
+  ]);
+  assert.deepEqual(pub.document.settings.logo, { src: '/assets/logo.jpg', alt: "Feliciano's Trays & Coffee Bar" });
+  assert.ok(!JSON.stringify(pub).includes('mediaId'));
+});
+
+test('validateDraft and changes report on the draft', async () => {
+  const w = world();
+  const { document } = await w.site.getDraft();
+  assert.equal((await w.site.changes()).isEmpty, true);
+  document.settings.tagline = 'Changed';
+  await w.site.saveDraft(actor, { document, baseVersion: 1 });
+  const diff = await w.site.changes();
+  assert.deepEqual(diff.settings, ['tagline']);
+  const v = await w.site.validateDraft();
+  assert.deepEqual(v.errors, {});
+  assert.ok(Array.isArray(v.warnings));
+});
+
+test('memory db rolls the repo back when the transaction throws', async () => {
+  const w = world();
+  await w.site.ensureInitialized();
+  const before = await w.site.getDraft();
+  await assert.rejects(w.db.tx(async (t) => {
+    await w.repo.updateDraft(t, { json: '{"x":1}', baseVersion: 1, baseRevisionId: before.baseRevisionId, restoredFrom: null, actorId: 1 });
+    await w.repo.insertRevision(t, { json: '{}', summary: 's', kind: 'publish', sourceRevisionId: null, actorId: 1 });
+    throw new Error('boom');
+  }), /boom/);
+  const after = await w.site.getDraft();
+  assert.deepEqual(after.document, before.document);
+  assert.equal(after.version, 1);
+  assert.equal((await w.repo.listRevisions(null, { page: 1, pageSize: 10 })).total, 1);
+});
+
+test('memory repo models the version check and revision numbering', async () => {
+  const repo = createMemorySiteRepo();
+  assert.equal(await repo.getDraft(null, {}), null);
+  assert.equal(await repo.getPointer(null, {}), null);
+  const r1 = await repo.insertRevision(null, { json: '{}', summary: 'a', kind: 'initial', sourceRevisionId: null, actorId: null });
+  const r2 = await repo.insertRevision(null, { json: '{}', summary: 'b', kind: 'publish', sourceRevisionId: r1.RevisionId, actorId: 1 });
+  assert.deepEqual([r1.VersionNo, r2.VersionNo], [1, 2]);
+  assert.equal(r2.RevisionId, r1.RevisionId + 1);
+  await repo.insertDraft(null, { json: '{}', baseRevisionId: r1.RevisionId, actorId: null });
+  await assert.rejects(repo.insertDraft(null, { json: '{}', baseRevisionId: r1.RevisionId, actorId: null }), (e) => e.status === 409);
+  assert.equal(await repo.updateDraft(null, { json: '{}', baseVersion: 9, baseRevisionId: r1.RevisionId, restoredFrom: null, actorId: 1 }), 0);
+  assert.equal(await repo.updateDraft(null, { json: '{"a":1}', baseVersion: 1, baseRevisionId: r2.RevisionId, restoredFrom: r1.RevisionId, actorId: 1 }), 1);
+  const d = await repo.getDraft(null, { lock: true });
+  assert.deepEqual([d.Version, d.BaseRevisionId, d.RestoredFromRevisionId, d.DocumentJson], [2, r2.RevisionId, r1.RevisionId, '{"a":1}']);
+  repo.seedMedia([{ MediaId: 3, ArchivedAt: null }]);
+  assert.deepEqual(await repo.mediaStatus(null, [3, 4]), [{ MediaId: 3, ArchivedAt: null }]);
+  assert.deepEqual(await repo.mediaStatus(null, []), []);
+  await repo.replaceUsage(null, 'revision', r2.RevisionId, [3, 4, 3]);
+  assert.deepEqual(repo.usage('revision', r2.RevisionId), [3]);
+  await assert.rejects(repo.replaceUsage(null, 'revision', null, [3]));
+  const rev = await repo.getRevision(null, r2.RevisionId);
+  assert.equal(rev.Summary, 'b');
+  assert.equal(await repo.getRevision(null, 999), null);
+});
+
+test('siteRepo SQL binds every value and locks with a literal hint', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../server/repositories/siteRepo.js'), 'utf8');
+  assert.match(src, /WITH \(UPDLOCK, HOLDLOCK\)/);
+  for (const m of src.matchAll(/`([^`]*)`/g)) assert.doesNotMatch(m[1], /\$\{/, 'no interpolation in siteRepo SQL');
+});
