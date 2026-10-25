@@ -39,7 +39,13 @@ function homeSections() {
     },
     {
       id: IDS.band, type: 'infoBand', hidden: false,
-      settings: { items: [{ lead: 'Plates and utensils', text: 'are free with every tray.' }, { lead: 'Order ahead:', text: 'at least 24 hours before delivery.' }] },
+      settings: {
+        items: [
+          { kind: 'text', lead: 'Plates and utensils', text: 'are free with every tray.' },
+          { kind: 'text', lead: 'Order ahead:', text: 'at least {minLeadHours} hours before delivery.' },
+          { kind: 'phone' },
+        ],
+      },
       style: style({ background: 'primary', tone: 'dark', spacing: 'small' }),
     },
     { id: IDS.cats, type: 'menuHighlight', hidden: false, settings: { heading: 'What are you feeding?', display: 'categories', count: 6 }, style: style() },

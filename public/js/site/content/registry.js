@@ -185,8 +185,8 @@ const defs = [
   {
     type: 'infoBand', label: 'Info band', category: 'content', styleOptions: ['background', 'spacing', 'tone'],
     fields: {},
-    items: { max: 3, fields: { lead: str('Bold lead-in', 60), text: str('Fact', 120, { required: true }) } },
-    defaults: () => ({ items: [{ lead: 'Plates and utensils', text: 'are free with every tray.' }] }),
+    items: { max: 3, fields: { kind: choice('Item type', ['text', 'phone'], { default: 'text' }), lead: str('Bold lead-in', 60), text: str('Fact', 120) } },
+    defaults: () => ({ items: [{ kind: 'text', lead: 'Plates and utensils', text: 'are free with every tray.' }] }),
   },
   {
     type: 'menuHighlight', label: 'Menu highlight', category: 'commerce', system: 'data', styleOptions: PLAIN_STYLE,
@@ -231,6 +231,12 @@ export const SYSTEM_PAGES = Object.freeze({
   checkout: Object.freeze({ slug: 'checkout', fixed: 'checkoutForm' }),
   account: Object.freeze({ slug: 'account', fixed: 'accountArea' }),
 });
+
+/**
+ * Placeholders a text field may contain. They are replaced from the public Settings when the page
+ * is drawn: {minLeadHours} the notice period in hours, {phone} the contact number, {address} the kitchen address.
+ */
+export const TEXT_TOKENS = Object.freeze(['minLeadHours', 'phone', 'address']);
 
 export const SECTION_ID_RE = ID_RE;
 

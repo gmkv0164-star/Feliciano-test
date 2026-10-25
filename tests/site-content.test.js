@@ -28,11 +28,29 @@ test('default site has no warnings', async () => {
 test("default home copy matches today's homepage", async () => {
   const C = await load();
   const views = fs.readFileSync(path.join(__dirname, '..', 'public/js/site/views.js'), 'utf8');
+  const plainViews = views.replace(/\\u([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
   const json = JSON.stringify(C.defaultSite());
   for (const s of ['Good Foods!', 'Great Moments!', 'How ordering works', 'What are you feeding?', 'Crowd-pleasing trays', 'Find us']) {
-    assert.ok(views.includes(s), `views.js has ${s}`);
+    assert.ok(plainViews.includes(s), `views.js has ${s}`);
     assert.ok(json.includes(s), `default site has ${s}`);
   }
+  for (const s of [
+    'Catering · Food Packs · Food Trays · Grazing Table · Coffee Bar',
+    'Freshly cooked with quality ingredients. Party trays for 10 to 50, premium bento, and corporate meals — ordered in minutes.',
+    'Chicken Inasal in a foil tray with calamansi', 'Sweet and spicy pork with bell peppers', "Silab's Lengua Consetta in a foil tray", 'Chicken teriyaki bento with rice and slaw',
+    'Choose your menu', 'Pick trays, bento or meal packs and add them to your cart.', 'Set the date and address', 'Tell us when and where, plus any special instructions.',
+    'We confirm and cook', 'We confirm your order and price with you, cook fresh, pack and deliver.',
+    'Plates and utensils', 'Order ahead:',
+  ]) {
+    assert.ok(plainViews.includes(s), `views.js has ${s}`);
+    assert.ok(json.includes(s), `default site has ${s}`);
+  }
+  assert.ok(views.includes(' are free with every tray.') && views.includes('at least ${state.site.minLeadHours} hours before delivery.'));
+  const band = home(C.defaultSite()).sections[1].settings.items;
+  assert.equal(band[0].text, 'are free with every tray.');
+  assert.equal(band[1].text, 'at least {minLeadHours} hours before delivery.');
+  assert.deepEqual(band[2], { kind: 'phone' });
+  assert.ok(C.TEXT_TOKENS.includes('minLeadHours'));
   const types = home(C.defaultSite()).sections.map((s) => s.type);
   assert.deepEqual(types, ['hero', 'infoBand', 'menuHighlight', 'menuHighlight', 'steps', 'contact']);
 });
@@ -83,8 +101,6 @@ test('collectMediaRefs finds ids in nested lists, style backgrounds, settings.lo
   p.sections[0].settings.images[0] = { mediaId: 2, alt: 'x' };
   p.sections[0].style.background = 'image';
   p.sections[0].style.backgroundImage = { mediaId: 7 };
-  p.sections[5].settings.items = [{ title: 'a', text: '' }];
-  doc.pages[1].sections[0].settings = { ...doc.pages[1].sections[0].settings };
   p.sections[4].settings.items[0].extra = { mediaId: 2 };
   assert.deepEqual(C.collectMediaRefs(doc), [2, 4, 7, 9]);
   assert.deepEqual(C.collectMediaRefs(C.defaultSite()), []);
