@@ -5,9 +5,12 @@ import { COPY_KEYS, SYSTEM_PAGES, TEXT_TOKENS } from '../content/registry.js';
 
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const URL_RE = /^(?:https:\/\/|tel:|mailto:)/;
-/** Same-origin paths the renderer will put in `src` or a CSS url(): letters, digits and _ . / - only. */
-export const SAFE_PATH_RE = /^\/[A-Za-z0-9_./-]+$/;
-const safePath = (p) => typeof p === 'string' && SAFE_PATH_RE.test(p) && !p.includes('..');
+/**
+ * A same-origin path safe for `src` or a CSS url(): one leading slash (never protocol-relative
+ * `//host`), then letters, digits and _ . / - only, and no `..`. Shared by mediaSrc and cssUrl.
+ */
+const SAFE_PATH_RE = /^\/(?!\/)[A-Za-z0-9_./-]+$/;
+export const safePath = (p) => typeof p === 'string' && SAFE_PATH_RE.test(p) && !p.includes('..');
 
 const SYSTEM_ROUTES = Object.freeze({
   home: '#/', menu: '#/menu', weekly: '#/weekly', login: '#/login', register: '#/register',

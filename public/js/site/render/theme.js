@@ -3,7 +3,7 @@
 // never a style attribute, so the CSP `style-src 'self'` holds.
 
 import { SECTION_TYPES } from '../content/registry.js';
-import { SAFE_PATH_RE } from './links.js';
+import { safePath } from './links.js';
 
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const COLOR_RE = /^#[0-9a-f]{6}$/;
@@ -112,11 +112,11 @@ const STYLE_DEFAULTS = Object.freeze({ background: 'none', align: 'left', spacin
 /**
  * The look each type has today, expressed in style values (as the default document stores them).
  * Only values that differ from this produce a class, so the default site keeps today's markup.
- * The info band is stored with background 'primary' but is amber today; its baseline is that look.
+ * The info band's look of today is the amber (accent) band; choosing 'primary' gives the green brand band.
  */
 const TYPE_BASELINE = Object.freeze({
   hero: { background: 'primary', tone: 'dark', spacing: 'large' },
-  infoBand: { background: 'primary', tone: 'dark', spacing: 'small' },
+  infoBand: { background: 'accent', tone: 'dark', spacing: 'small' },
   steps: { background: 'surface' },
 });
 const STYLE_VALUES = Object.freeze({
@@ -141,5 +141,5 @@ export function styleClasses(section) {
 
 /** A CSS url() for a same-origin path, or null. Only safe path characters are allowed, so no quoting can break out. */
 export function cssUrl(src) {
-  return typeof src === 'string' && SAFE_PATH_RE.test(src) && !src.includes('..') ? `url("${src}")` : null;
+  return safePath(src) ? `url("${src}")` : null;
 }

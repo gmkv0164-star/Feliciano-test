@@ -107,6 +107,8 @@ test('media src mapping accepts resolved and raw media', async () => {
   assert.equal(mediaSrc({ asset: 'https://evil.example/x.jpg' }), null);
   assert.equal(mediaSrc({ src: 'javascript:alert(1)' }), null);
   assert.equal(mediaSrc(null), null);
+  assert.equal(mediaSrc({ src: '//evil.example/x.png' }), null);
+  assert.equal(mediaSrc({ asset: '//evil.example/x.png' }), null);
   assert.equal(mediaAlt({ asset: '/assets/a.jpg', alt: 'A tray' }), 'A tray');
   assert.equal(mediaAlt({ asset: '/assets/a.jpg' }), '');
 });
@@ -186,9 +188,28 @@ test('styleClasses emits only what differs from the type look of today', async (
   assert.deepEqual(styleClasses({ type: 'menuFull', style: { background: 'accent', spacing: 'small' } }), ['sec-spacing-small']);
   assert.deepEqual(styleClasses({ type: 'steps', style: { background: 'none' } }), ['sec-background-none']);
   assert.deepEqual(styleClasses({ type: 'cards', style: { background: 'evil"' } }), []);
+  assert.equal(cssUrl('//evil.example/x.png'), null);
   assert.equal(cssUrl('/media/12'), 'url("/media/12")');
   assert.equal(cssUrl('/assets/dish-a.jpg'), 'url("/assets/dish-a.jpg")');
   assert.equal(cssUrl('/assets/../x'), null);
   assert.equal(cssUrl('x") ; background: red'), null);
   assert.equal(cssUrl('https://evil.example/a.png'), null);
+});
+
+test('the default info band is the amber accent band and needs no modifier; primary is the green band', async () => {
+  const { styleClasses } = await theme();
+  const { defaultSite } = await content();
+  const band = defaultSite().pages[0].sections.find((s) => s.type === 'infoBand');
+  assert.equal(band.style.background, 'accent');
+  assert.deepEqual(styleClasses(band), []);
+  assert.deepEqual(styleClasses({ ...band, style: { ...band.style, background: 'primary' } }), ['sec-background-primary']);
+});
+
+test('safePath rejects protocol-relative and escaping paths', async () => {
+  const { safePath } = await links();
+  assert.equal(safePath('/media/3'), true);
+  assert.equal(safePath('//evil.example/x.png'), false);
+  assert.equal(safePath('/assets/../x'), false);
+  assert.equal(safePath('/a b'), false);
+  assert.equal(safePath(3), false);
 });

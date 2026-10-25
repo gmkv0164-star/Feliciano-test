@@ -53,17 +53,17 @@ const chromeCtx = (doc, env, id) => ({ doc, env: withDefaults(env), section: { i
 
 function navItem(ctx, item) {
   if (!item || !has(item.label)) return null;
-  const top = linkEl(ctx, item.link, {}, item.label);
+  const top = linkEl(ctx, item.link, {}, tx(ctx.env, item.label));
   const kids = (Array.isArray(item.children) ? item.children : []).filter((c) => c && has(c.label));
   if (!kids.length) return top;
-  return h('div', { class: 'nav-group' }, top, h('div', { class: 'nav-sub' }, kids.map((c) => linkEl(ctx, c.link, {}, c.label))));
+  return h('div', { class: 'nav-group' }, top, h('div', { class: 'nav-sub' }, kids.map((c) => linkEl(ctx, c.link, {}, tx(ctx.env, c.label)))));
 }
 
 /** The site header: logo and name, the header navigation, and the caller's actions (cart, sign in). */
 export function renderHeader(doc, env) {
   const ctx = chromeCtx(doc, env, 'navigation');
   const s = doc?.settings || {};
-  const name = has(s.siteName) ? s.siteName.trim() : '';
+  const name = has(s.siteName) ? tx(ctx.env, s.siteName).trim() : '';
   // Today's brand shows the first word large and the rest as the small line:
   // "Feliciano's" over "Trays & Coffee Bar".
   const [first, ...rest] = name.split(/\s+/);
@@ -85,13 +85,13 @@ export function renderFooter(doc, env) {
   const site = ctx.env.site || {};
   const contact = foot.showContact === true;
   const logo = mediaSrc(s.logo);
-  const columns = (Array.isArray(foot.columns) ? foot.columns : []).map((col) => h('nav', { class: 'foot-col', 'aria-label': col.heading || 'Links' },
-    has(col.heading) ? h('h3', null, col.heading) : null,
-    h('ul', null, (Array.isArray(col.links) ? col.links : []).filter((l) => l && has(l.label)).map((l) => h('li', null, linkEl(ctx, l.link, {}, l.label))))));
+  const columns = (Array.isArray(foot.columns) ? foot.columns : []).map((col) => h('nav', { class: 'foot-col', 'aria-label': has(col.heading) ? tx(ctx.env, col.heading) : 'Links' },
+    has(col.heading) ? h('h3', null, tx(ctx.env, col.heading)) : null,
+    h('ul', null, (Array.isArray(col.links) ? col.links : []).filter((l) => l && has(l.label)).map((l) => h('li', null, linkEl(ctx, l.link, {}, tx(ctx.env, l.label)))))));
   return h('footer', { class: 'site-footer' }, h('div', { class: 'wrap foot-row' },
     h('div', { class: 'brand brand-foot' },
       logo ? h('img', { src: logo, alt: '', width: 56, height: 56 }) : null,
-      h('div', null, h('strong', null, s.siteName || ''), contact && has(site.address) ? h('div', null, site.address) : null)),
+      h('div', null, h('strong', null, tx(ctx.env, s.siteName)), contact && has(site.address) ? h('div', null, site.address) : null)),
     h('div', null,
       contact && has(site.phone) ? h('a', { href: telHref(site.phone) }, site.phone) : null,
       has(foot.text) ? h('div', { class: 'small' }, tx(ctx.env, foot.text)) : null),

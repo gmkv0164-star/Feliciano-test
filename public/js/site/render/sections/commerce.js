@@ -25,7 +25,9 @@ const SEE_ALL = { tray: 'See all trays', meal: 'See all meal packs', addon: 'See
 /** Today's "What are you feeding?" cards: one per category that is not an add-on. */
 function categoryCards(ctx, s) {
   const menu = Array.isArray(ctx.env.menu) ? ctx.env.menu : [];
-  const cats = menu.filter((c) => c.kind !== 'addon' && Array.isArray(c.products) && c.products.length).slice(0, count(s, 6));
+  // Every category that is not an add-on, as today: `count` applies only to display 'products'.
+  // Categories with no products are left out on purpose, so no card can read "From ₱Infinity".
+  const cats = menu.filter((c) => c.kind !== 'addon' && Array.isArray(c.products) && c.products.length);
   return boxed(ctx, null, [
     titleEl(ctx, s.heading),
     h('div', { class: 'grid grid-3' }, cats.map((c) => {

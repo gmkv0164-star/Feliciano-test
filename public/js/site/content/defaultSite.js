@@ -46,7 +46,7 @@ function homeSections() {
           { kind: 'phone' },
         ],
       },
-      style: style({ background: 'primary', tone: 'dark', spacing: 'small' }),
+      style: style({ background: 'accent', tone: 'dark', spacing: 'small' }),
     },
     { id: IDS.cats, type: 'menuHighlight', hidden: false, settings: { heading: 'What are you feeding?', display: 'categories', count: 6 }, style: style() },
     { id: IDS.trays, type: 'menuHighlight', hidden: false, settings: { heading: 'Crowd-pleasing trays', display: 'products', categoryKind: 'tray', count: 3 }, style: style() },
