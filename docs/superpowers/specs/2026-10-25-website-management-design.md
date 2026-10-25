@@ -184,7 +184,7 @@ New matrix resources are `site`, `siteRevisions` and `media`. They are added to 
 
 **Router change.** `router.add` takes an optional `opts` (`{ rawBody: { maxBytes, types } }`). `app.js` reads a raw buffer for such routes instead of JSON. All existing routes behave exactly as before. The Origin, CSRF and authorize steps run before the body is read, so an unauthenticated upload is refused before any bytes are buffered.
 
-**Payment presentation.** `CustomerPortalService.placeOrder` and `submitTeamOrder` reject a `paymentMethod` that the published `checkout.methods` marks as disabled (422, a field error on `paymentMethod`). Admin manual orders are unaffected. `GET /api/public/menu` keeps its shape. The checkout reads its method list and instructions from the site document.
+**Payment presentation.** `CustomerPortalService.placeOrder` rejects a `paymentMethod` that the published `checkout.methods` marks as disabled (400 `VALIDATION_FAILED`, a field error on `paymentMethod`). A coordinator's weekly submission carries no payment method (the office sets it at confirmation), so it is unaffected. Admin manual orders are unaffected. `GET /api/public/menu` keeps its shape. The checkout reads its method list and instructions from the site document.
 
 ## 6. Publishing, restoring, concurrency
 
@@ -192,8 +192,8 @@ New matrix resources are `site`, `siteRevisions` and `media`. They are added to 
 1. Lock and read the pointer and the draft.
 2. `draft.Version ≠ draftVersion` → 409 `DRAFT_CHANGED` (you must publish what you previewed).
 3. `pointer ≠ expectedRevisionId` → 409 `PUBLISH_CONFLICT` (someone or something published since editing began).
-4. `validateDocument(draft)` → 422 with all errors.
-5. Every referenced media id exists and is not archived → otherwise 422.
+4. `validateDocument(draft)` → 400 `VALIDATION_FAILED` with all errors.
+5. Every referenced media id exists and is not archived → otherwise 400 `VALIDATION_FAILED`.
 6. `INSERT SiteRevisions` (`VersionNo = max + 1`, `Kind` = `restore` when the draft came from a restore and is otherwise `publish`, `SourceRevisionId`, `Summary` = `siteDiff` text ≤ 2,000).
 7. `UPDATE SitePublished SET CurrentRevisionId`.
 8. `UPDATE SiteDraft SET BaseRevisionId = new, Version = Version + 1`.
@@ -272,7 +272,7 @@ Any exception rolls back the whole transaction, so the old pointer and old revis
 
 ## 10. Errors
 
-- **Validation:** 422 with `details` keyed by JSON path, for example `pages.2.sections.0.settings.heading`. The editor maps these to fields and to an error list in the publish dialog.
+- **Validation:** 400 `VALIDATION_FAILED` (the existing `validation()` helper) with `details` keyed by JSON path, for example `pages.2.sections.0.settings.heading`. The editor maps these to fields and to an error list in the publish dialog.
 - **Conflicts:** 409 with a `code` (`DRAFT_CONFLICT`, `DRAFT_CHANGED`, `PUBLISH_CONFLICT` or `MEDIA_IN_USE`) plus data the UI needs to explain it.
 - **Failures:** a public site whose `/api/public/site` request fails shows the existing error box, as the menu does today. A failed save leaves "Unsaved changes" showing and never clears local state.
 
