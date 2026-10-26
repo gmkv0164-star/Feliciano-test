@@ -14,6 +14,8 @@ function loadConfig(env = process.env) {
     trustProxy: bool(env.TRUST_PROXY, false),
     cookieName: secureCookies ? '__Host-fts_sid' : 'fts_sid',
     publicDir: path.join(__dirname, '..', 'public'),
+    // Uploaded website media, outside public/ and served only through GET /media/:id.
+    mediaDir: env.MEDIA_DIR || path.join(__dirname, '..', 'storage', 'media'),
     apiRateLimit: 600,
     // 'sql' counts rate limits in dbo.RateLimits so every instance shares one allowance;
     // 'memory' keeps the old per-process Map. Either way the SQL limiter falls back to memory

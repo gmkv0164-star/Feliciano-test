@@ -22,6 +22,9 @@ const { ORDER_STATUSES } = require('../server/core/constants');
 const { resources } = require('../server/core/resources');
 const { SiteService } = require('../server/services/siteService');
 const { createMemorySiteRepo, createMemoryDb } = require('../server/repositories/memorySiteRepo');
+const { MediaService } = require('../server/services/mediaService');
+const { createMemoryMediaRepo } = require('../server/repositories/memoryMediaRepo');
+const { createMemoryStore } = require('../server/infra/mediaStore');
 
 const PASSWORD = 'demo-password-123';
 const accounts = [
@@ -119,9 +122,13 @@ const services = {
 };
 
 // The website content runs on the real service over the in-memory repository, so the editor and the public site behave as they do in production.
-const siteMemory = createMemorySiteRepo();
+// The media library shares the same memory database: an uploaded item is what publish validation and usage see.
+const mediaMemory = createMemoryMediaRepo();
+const siteMemory = createMemorySiteRepo({ media: mediaMemory });
 const siteAudit = { entries: [], async record(_, e) { this.entries.push(e); }, snapshot() { return structuredClone(this.entries); }, restore(saved) { this.entries = saved; } };
-services.site = new SiteService({ db: createMemoryDb(siteMemory, siteAudit), repo: siteMemory, audit: siteAudit });
+const siteDb = createMemoryDb(siteMemory, mediaMemory, siteAudit);
+services.site = new SiteService({ db: siteDb, repo: siteMemory, audit: siteAudit });
+services.media = new MediaService({ db: siteDb, repo: mediaMemory, store: createMemoryStore(), audit: siteAudit, site: siteMemory });
 
 // Same rule as CustomerPortalService.placeOrder: a payment method switched off on the site cannot be used at checkout.
 async function assertMethodOffered(body) {
@@ -132,6 +139,6 @@ async function assertMethodOffered(body) {
 }
 
 const config = { publicOrigin: null, secureCookies: false, trustProxy: false, cookieName: 'fts_sid', apiRateLimit: 100000, publicDir: require('node:path').join(__dirname, '..', 'public') };
-const app = createApp({ routes: buildRoutes(services), resolveSession: async (t) => sessions.get(t) || null, config });
+const app = createApp({ routes: buildRoutes(services), resolveSession: async (t) => sessions.get(t) || null, config, media: services.media });
 const port = Number(process.env.PREVIEW_PORT || 3100);
 services.site.ensureInitialized().then(() => http.createServer(app).listen(port, () => console.log(`UI preview (fake data) on http://localhost:${port}   password for demo logins: ${PASSWORD}`)));

@@ -1,6 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 const path = require('node:path');
+const { pipeline } = require('node:stream');
 const { Router } = require('./http/router');
 const { RateLimiter } = require('./http/rateLimit');
 const { applySecurityHeaders, safeEqual, originAllowed, parseCookies, serializeCookie, PREVIEW_PATH } = require('./http/security');
@@ -12,6 +13,8 @@ const { Reply } = require('./http/reply');
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const ALLOWED_WHEN_PASSWORD_CHANGE_PENDING = new Set(['/api/auth/me', '/api/auth/logout', '/api/auth/change-password']);
 const MAX_BODY = 256 * 1024;
+/** Public media files, served by id (GET/HEAD only). */
+const MEDIA_PATH = /^\/media\/(\d{1,9})$/;
 
 /**
  * Buffers the request body up to `limit` bytes. Over the limit it rejects with 413, stops buffering and
@@ -57,9 +60,15 @@ async function readRawBody(req, spec) {
 
 /**
  * Media type of the request (before any `;`, lower-cased), and the byte cap a raw-body spec gives it.
+ * A cap that is not a positive finite number fails closed: rather than reading without a limit, the
+ * request ends in a 500 (a server misconfiguration, logged) before any body byte is read.
  */
 const mediaType = (req) => String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-const rawCap = (spec, type) => (typeof spec.maxBytes === 'function' ? spec.maxBytes(type) : spec.maxBytes);
+function rawCap(spec, type) {
+  const cap = typeof spec.maxBytes === 'function' ? spec.maxBytes(type) : spec.maxBytes;
+  if (typeof cap !== 'number' || !Number.isFinite(cap) || cap <= 0) throw new Error(`Raw-body cap for ${type} is not a positive finite number.`);
+  return cap;
+}
 
 /**
  * How many bytes, and for how long, we keep discarding the rest of an upload we refused before
@@ -121,8 +130,9 @@ function authorize(auth, params, method, account) {
  *  - resolveSession(token) -> Promise<{account, csrf} | null>
  *  - config: { publicOrigin, secureCookies, trustProxy, cookieName, publicDir, apiRateLimit, unreadBodyDrainMs }
  *  - logger
+ *  - media: { open(id) -> { mime, bytes, stream } | null } for GET /media/:id (absent: every id is 404)
  */
-function createApp({ routes, resolveSession, config, logger = console, limiters = {} }) {
+function createApp({ routes, resolveSession, config, logger = console, limiters = {}, media = null }) {
   const router = new Router();
   for (const r of routes) router.add(r.method, r.path, r.auth, r.handler, r.opts);
   const serveStatic = createStaticHandler(config.publicDir || path.join(__dirname, '..', 'public'));
@@ -149,6 +159,29 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     replyThenDrain(req, res, JSON.stringify(body), state.drainCap, config.unreadBodyDrainMs || DRAIN_MS);
+  }
+
+  function notFoundText(res) {
+    res.statusCode = 404;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.end('Not found');
+  }
+
+  /** Public, no session. Archived media is still served so old revisions and restores render. */
+  async function serveMedia(req, res, id) {
+    const file = media ? await media.open(id) : null;
+    if (!file) return notFoundText(res);
+    res.statusCode = 200;
+    res.setHeader('Content-Type', file.mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Content-Length', file.bytes);
+    if (req.method === 'HEAD') { file.stream.destroy(); return res.end(); }
+    pipeline(file.stream, res, (err) => {
+      if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') logger.error(`media ${id}: stream failed:`, err.message);
+    });
   }
 
   async function handleApi(req, res, url, state) {
@@ -207,6 +240,8 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
       const url = new URL(req.url, 'http://local');
       if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url, state);
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Method not allowed.' } });
+      const mediaMatch = MEDIA_PATH.exec(url.pathname);
+      if (mediaMatch) return await serveMedia(req, res, Number(mediaMatch[1]));
       return await serveStatic(req, res, url.pathname);
     } catch (err) {
       if (err instanceof AppError) return sendError(req, res, state, err.status, { error: { code: err.code, message: err.message, details: err.details } });

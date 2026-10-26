@@ -26,7 +26,9 @@ test('every route: unauthenticated callers are rejected unless the route is publ
 test('every route x every role matches the central permission matrix', async () => {
   for (const r of routes) {
     for (const role of ROLES) {
-      const res = await srv.call(r.method, concretePath(r), { as: role });
+      // A raw-body route (media upload/replace) is sent one of its own types, as a real client would.
+      const headers = r.opts && r.opts.rawBody ? { 'content-type': r.opts.rawBody.types[0] } : {};
+      const res = await srv.call(r.method, concretePath(r), { as: role, headers });
       let allowed;
       if (r.auth === 'public' || r.auth === 'session') allowed = true;
       else if (r.auth === 'management') allowed = role !== 'customer';

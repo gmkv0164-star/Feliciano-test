@@ -109,6 +109,25 @@ const siteRepo = {
       { ids: p.text(ids(mediaIds)) },
     );
   },
+
+  /**
+   * Where each of `ids` is used: InDraft and InLive (the published revision) as 0/1, Revisions as
+   * the number of revisions referencing it. Ids with no usage rows are absent from the result.
+   */
+  async mediaUsage(exec, mediaIds) {
+    if (!mediaIds || !mediaIds.length) return [];
+    return exec.query(
+      `SELECT u.MediaId,
+              MAX(CASE WHEN u.Scope = 'draft' THEN 1 ELSE 0 END) AS InDraft,
+              MAX(CASE WHEN u.Scope = 'revision' AND u.RevisionId = sp.CurrentRevisionId THEN 1 ELSE 0 END) AS InLive,
+              SUM(CASE WHEN u.Scope = 'revision' THEN 1 ELSE 0 END) AS Revisions
+         FROM dbo.SiteMediaUsage u
+         LEFT JOIN dbo.SitePublished sp ON sp.Id = 1
+        WHERE u.MediaId IN (SELECT CAST(value AS INT) FROM OPENJSON(@ids))
+        GROUP BY u.MediaId`,
+      { ids: p.text(ids(mediaIds)) },
+    );
+  },
 };
 
 module.exports = { siteRepo };

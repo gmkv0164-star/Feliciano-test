@@ -15,12 +15,13 @@ const sessions = {
   weird: { account: { AccountId: 6, LoginId: 'superadmin.x@gmail.com', DisplayName: 'W', Role: 'owner', MustChangePassword: false }, csrf: 'csrf-weird' },
 };
 
-async function startServer({ routes, services = stubServices(), config = {} } = {}) {
+async function startServer({ routes, services = stubServices(), config = {}, media = null } = {}) {
   const app = createApp({
     routes: routes || buildRoutes(services),
     resolveSession: async (t) => sessions[t] || null,
     config: { publicOrigin: null, secureCookies: false, trustProxy: false, cookieName: 'fts_sid', apiRateLimit: 100000, publicDir: require('node:path').join(__dirname, '..', '..', 'public'), ...config },
     logger: { error() {} },
+    media,
   });
   const server = http.createServer(app);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -29,7 +30,7 @@ async function startServer({ routes, services = stubServices(), config = {} } = 
     const h = { ...headers };
     if (as) h.cookie = `fts_sid=${as}`;
     if (as && csrf !== false && method !== 'GET') h['x-csrf-token'] = csrf || sessions[as]?.csrf || 'x';
-    if (body !== undefined || method !== 'GET') h['content-type'] = 'application/json';
+    if ((body !== undefined || method !== 'GET') && !h['content-type']) h['content-type'] = 'application/json';
     const res = await fetch(base + path, { method, headers: h, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) });
     let json = null; try { json = await res.clone().json(); } catch { /* not json */ }
     return { status: res.status, json, headers: res.headers, res };

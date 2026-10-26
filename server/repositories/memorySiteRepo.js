@@ -13,8 +13,14 @@ function assertJson(json, table) {
   try { JSON.parse(json); } catch { throw conflict(`${table}.DocumentJson must be valid JSON.`); }
 }
 
-function createMemorySiteRepo() {
+/**
+ * `media` (optional) is a memory media repository: when given, its rows stand in for
+ * dbo.MediaAssets, so an uploaded item is what publish validation and usage see, and the
+ * built-in map filled by seedMedia() is not consulted.
+ */
+function createMemorySiteRepo({ media = null } = {}) {
   let state = { draft: null, pointer: null, revisions: [], usage: [], media: new Map(), nextRevisionId: 1 };
+  const findMedia = (id) => (media ? media.peek(id) : state.media.get(id) || null);
 
   const repo = {
     async getDraft(_exec, _opts = {}) { return clone(state.draft); },
@@ -74,12 +80,25 @@ function createMemorySiteRepo() {
       const rev = revisionId ?? null;
       if (!((scope === 'draft' && rev === null) || (scope === 'revision' && rev !== null))) throw conflict('Media usage scope and revision do not match.');
       state.usage = state.usage.filter((u) => !(u.Scope === scope && u.RevisionId === rev));
-      for (const id of validIds(mediaIds)) if (state.media.has(id)) state.usage.push({ Scope: scope, RevisionId: rev, MediaId: id });
+      for (const id of validIds(mediaIds)) if (findMedia(id)) state.usage.push({ Scope: scope, RevisionId: rev, MediaId: id });
     },
 
     async mediaStatus(_exec, mediaIds) {
-      return validIds(mediaIds).filter((id) => state.media.has(id)).sort((a, b) => a - b)
-        .map((id) => ({ MediaId: id, ArchivedAt: clone(state.media.get(id).ArchivedAt ?? null) }));
+      return validIds(mediaIds).filter((id) => findMedia(id)).sort((a, b) => a - b)
+        .map((id) => ({ MediaId: id, ArchivedAt: clone(findMedia(id).ArchivedAt ?? null) }));
+    },
+
+    async mediaUsage(_exec, mediaIds) {
+      const live = state.pointer ? state.pointer.CurrentRevisionId : null;
+      return validIds(mediaIds).map((id) => {
+        const rows = state.usage.filter((u) => u.MediaId === id);
+        return {
+          MediaId: id,
+          InDraft: rows.some((u) => u.Scope === 'draft') ? 1 : 0,
+          InLive: rows.some((u) => u.Scope === 'revision' && u.RevisionId === live) ? 1 : 0,
+          Revisions: rows.filter((u) => u.Scope === 'revision').length,
+        };
+      }).filter((r) => r.InDraft || r.InLive || r.Revisions);
     },
 
     // ---- test and preview helpers (not part of the SQL interface) ----

@@ -13,7 +13,7 @@ const { createApp } = require('./app');
   assertProductionReady(config);
   await connect(config.mssql);
   const c = buildContainer(config);
-  const handler = createApp({ routes: buildRoutes(c.services), resolveSession: (t) => c.sessions.resolve(t), config, limiters: c.limiters });
+  const handler = createApp({ routes: buildRoutes(c.services), resolveSession: (t) => c.sessions.resolve(t), config, limiters: c.limiters, media: c.services.media });
   const server = http.createServer(handler);
   server.listen(config.port, () => console.log(`Feliciano's Trays & Coffee Bar listening on :${config.port}`));
   const stop = () => server.close(async () => { await close(); process.exit(0); });

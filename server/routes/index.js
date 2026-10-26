@@ -7,9 +7,14 @@ const { resources } = require('../core/resources');
 const { ACTION_BY_METHOD, capabilitiesFor, can } = require('../core/policy');
 const { notFound } = require('../core/errors');
 const C = require('../core/constants');
+const { familyOf, MEDIA_LIMITS } = require('../services/mediaFormat');
+const { MEDIA_TYPES } = require('../services/mediaService');
 
 const { created } = require('../http/reply');
 const R = (resource, action) => ({ resource, action });
+/** The two raw-body routes (upload and replace): the declared type picks the cap; the service re-checks the sniffed type. */
+const MEDIA_RAW = { rawBody: { types: [...MEDIA_TYPES], maxBytes: (type) => MEDIA_LIMITS[familyOf(type)] } };
+const declaredType = (ctx) => String(ctx.req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
 
 function describeFields(def) {
   return Object.entries(def.fields).map(([name, f]) => ({ name, type: f.type, required: !!f.required, nullable: !!f.nullable, createOnly: !!f.createOnly, max: f.max, min: f.min, values: f.values, default: f.default }));
@@ -189,6 +194,13 @@ function buildRoutes(s) {
   add('GET', '/api/m/site/revisions/:id/compare', R('siteRevisions', 'view'), (ctx) => s.site.compare(ctx.params.id, typeof ctx.query.to === 'string' && ctx.query.to ? ctx.query.to : 'current'));
   add('POST', '/api/m/site/revisions/:id/restore', R('siteRevisions', 'update'), (ctx) => s.site.restore(ctx.actor, ctx.params.id, ctx.body, ctx.ip));
   add('GET', '/api/m/site/revisions/:id', R('siteRevisions', 'view'), (ctx) => s.site.getRevision(ctx.params.id));
+
+  // Media library (superadmin only). The two raw-body routes take the file itself as the body.
+  add('GET', '/api/m/media', R('media', 'view'), (ctx) => s.media.list(ctx.query));
+  add('POST', '/api/m/media', R('media', 'create'), async (ctx) => created(await s.media.upload(ctx.actor, { buffer: ctx.rawBody, declaredType: declaredType(ctx), name: ctx.query.name, folder: ctx.query.folder, alt: ctx.query.alt }, ctx.ip)), MEDIA_RAW);
+  add('PUT', '/api/m/media/:id/file', R('media', 'update'), (ctx) => s.media.replace(ctx.actor, ctx.params.id, { buffer: ctx.rawBody, declaredType: declaredType(ctx) }, ctx.ip), MEDIA_RAW);
+  add('PATCH', '/api/m/media/:id', R('media', 'update'), (ctx) => s.media.update(ctx.actor, ctx.params.id, ctx.body, ctx.ip));
+  add('DELETE', '/api/m/media/:id', R('media', 'delete'), (ctx) => s.media.remove(ctx.actor, ctx.params.id, ctx.body, ctx.ip));
 
   // Generic CRUD for the simple modules (registered last so specific routes win)
   const own = (name) => (Object.hasOwn(resources, name) ? resources[name] : undefined);
