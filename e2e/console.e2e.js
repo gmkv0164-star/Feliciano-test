@@ -7,9 +7,9 @@ const SHOTS = process.env.E2E_SHOTS || '/tmp/shots';
 const PW = 'demo-password-123';
 
 const NAV = {
-  staff: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Categories'], lacks: ['Suppliers', 'Customers', 'Accounts & roles', 'Sales & profit', 'Recipes & costing', 'Purchasing', 'Settings', 'Audit log', 'Expenses', 'Ingredients', 'Website'] },
-  admin: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Ingredients', 'Recipes & costing', 'Purchasing', 'Suppliers', 'Customers', 'Expenses', 'Sales & profit'], lacks: ['Accounts & roles', 'Settings', 'Audit log', 'Website'] },
-  superadmin: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Ingredients', 'Recipes & costing', 'Purchasing', 'Suppliers', 'Customers', 'Expenses', 'Sales & profit', 'Accounts & roles', 'Settings', 'Audit log', 'Website'], lacks: [] },
+  staff: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Categories'], lacks: ['Suppliers', 'Customers', 'Accounts & roles', 'Sales & profit', 'Recipes & costing', 'Purchasing', 'Settings', 'Audit log', 'Expenses', 'Ingredients', 'Website', 'Time Machine'] },
+  admin: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Ingredients', 'Recipes & costing', 'Purchasing', 'Suppliers', 'Customers', 'Expenses', 'Sales & profit'], lacks: ['Accounts & roles', 'Settings', 'Audit log', 'Website', 'Time Machine'] },
+  superadmin: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Ingredients', 'Recipes & costing', 'Purchasing', 'Suppliers', 'Customers', 'Expenses', 'Sales & profit', 'Accounts & roles', 'Settings', 'Audit log', 'Website', 'Time Machine'], lacks: [] },
 };
 
 (async () => {

@@ -13,10 +13,10 @@ import { openDialog, confirmDialog, toast, toastError } from '../../core/ui.js';
 import { SECTION_TYPES, SYSTEM_PAGES, siteDiff, diffSummary } from '../../site/content/index.js';
 import { createEditor } from '../site/model.js';
 import { sectionPanel, pagePanel, sitePanel } from '../site/panel.js';
+import { DEVICES, previewCanvas } from '../site/canvas.js';
 
 const AUTOSAVE_MS = 3000;
 const RENDER_MS = 150;
-const DEVICES = [['desktop', 'Desktop'], ['tablet', 'Tablet'], ['mobile', 'Mobile']];
 const STATUS = { saved: 'Saved', dirty: 'Unsaved changes', saving: 'Saving…', conflict: 'Conflict' };
 const CATEGORIES = [['content', 'Content'], ['media', 'Pictures and video'], ['social', 'People and proof'], ['commerce', 'Menu and prices']];
 const FIXED_TYPES = new Set(Object.values(SYSTEM_PAGES).map((p) => p.fixed).filter(Boolean));
@@ -87,11 +87,9 @@ function buildEditor(first, { canEdit }) {
       h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => openPanel({ kind: 'page' }) }, 'Page settings'),
       h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: () => openPanel({ kind: 'site' }) }, 'Site settings')));
 
-  // The frame keeps the true device width (a class) and is scaled down to fit the canvas: a CSS
-  // transform driven by custom properties set through CSSOM, never a style attribute.
-  const frame = h('iframe', { class: 'se-frame device-desktop', src: '/site/preview.html', title: 'Website preview' });
-  const stage = h('div', { class: 'se-stage' }, frame);
-  const canvas = h('div', { class: 'se-canvas' }, stage);
+  // The frame keeps the true device width and is scaled down to fit the canvas (site/canvas.js).
+  const view = previewCanvas({ title: 'Website preview', device });
+  const { frame, canvas } = view;
   const right = h('aside', { class: 'se-right', 'aria-label': 'Settings' });
   const body = h('div', { class: 'se-body' }, left, canvas, right);
   mount(root, toolbar, body);
@@ -117,22 +115,6 @@ function buildEditor(first, { canEdit }) {
     if (disposed || publishing || conflict || !canEdit || !unsaved()) return;
     autoTimer = setTimeout(() => { save(); }, AUTOSAVE_MS);
   }
-
-  function fit() {
-    if (!canvas.isConnected) return;
-    const cs = getComputedStyle(canvas);
-    const w = canvas.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-    const ht = canvas.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-    const fw = frame.offsetWidth;
-    if (!(w > 0 && ht > 0 && fw > 0)) return;
-    const scale = Math.min(1, w / fw);
-    canvas.style.setProperty('--se-scale', String(scale));
-    canvas.style.setProperty('--se-frame-h', `${Math.floor(ht / scale)}px`);
-    canvas.style.setProperty('--se-stage-w', `${Math.floor(fw * scale)}px`);
-    canvas.style.setProperty('--se-stage-h', `${Math.floor(ht)}px`);
-  }
-  const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => fit()) : null;
-  if (resize) resize.observe(canvas);
 
   function refreshTools() {
     undoBtn.disabled = !editor.canUndo;
@@ -241,10 +223,8 @@ function buildEditor(first, { canEdit }) {
 
   function setDevice(key) {
     device = key;
-    frame.classList.remove('device-desktop', 'device-tablet', 'device-mobile');
-    frame.classList.add(`device-${key}`);
+    view.setDevice(key);
     for (const b of deviceBtns) b.setAttribute('aria-pressed', String(b.getAttribute('data-device') === key));
-    fit();
     sendRender();
   }
 
@@ -590,7 +570,7 @@ function buildEditor(first, { canEdit }) {
     clearTimeout(autoTimer);
     clearTimeout(renderTimer);
     if (unsaved() && !conflict && canEdit) save();
-    if (resize) resize.disconnect();
+    view.dispose();
     window.removeEventListener('message', onMessage);
     window.removeEventListener('keydown', onKey);
     window.removeEventListener('beforeunload', onBeforeUnload);

@@ -147,3 +147,29 @@
   .site-editor .se-left { max-height: none; }
   .site-editor .se-tool-end { margin-left: 0; }
 }
+
+/* Time Machine (console module "history"): the version list and one version's detail. The preview
+   column reuses the editor canvas above (it sits inside a .site-editor element). */
+.tm-intro { margin: 0 0 .75rem; }
+.tm-version { white-space: nowrap; font-weight: 600; }
+.tm-summary { display: block; max-width: 48ch; overflow-wrap: anywhere; }
+.tm-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin: 0 0 1rem; }
+.tm-head h2 { margin: 0; font-size: 1.3rem; }
+.tm-head-end { margin-left: auto; }
+.tm-body { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.tm-side { display: grid; gap: 1rem; min-width: 0; }
+.tm-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem .9rem; margin: 0; padding: .85rem 1rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--white); font-size: .9rem; }
+.tm-meta dt { font-weight: 600; color: var(--gray-700); }
+.tm-meta dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.tm-compare { padding: .85rem 1rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--white); min-width: 0; }
+.tm-diff-title { margin: .25rem 0 .5rem; font-size: .95rem; }
+.tm-diff { font-size: .9rem; }
+.tm-diff-group h4 { margin: .6rem 0 .2rem; font-size: .85rem; text-transform: uppercase; letter-spacing: .04em; color: var(--green-900); }
+.tm-diff ul { margin: 0; padding-left: 1.2rem; }
+.tm-diff ul ul { margin: .15rem 0 .35rem; }
+.tm-diff li { overflow-wrap: anywhere; }
+.tm-diff-none { margin: .25rem 0; color: var(--gray-700); }
+.tm-preview { display: grid; gap: .5rem; min-width: 0; }
+@media (max-width: 1100px) {
+  .tm-body { grid-template-columns: minmax(0, 1fr); }
+}

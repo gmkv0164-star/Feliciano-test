@@ -2,6 +2,7 @@
 // Optional browser test (needs `npm i -D playwright` and the preview server: node scripts/preview-server.js).
 // Part 1: the public website draws from the published site document.
 // Part 2: the editor's preview frame draws a draft it is sent by postMessage, and nothing else.
+// Part 3: the Website editor. Part 4: the Time Machine (history, compare, preview, restore).
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const BASE = process.env.E2E_BASE || 'http://localhost:3100';
@@ -350,6 +351,137 @@ const XSS = '<img src=x onerror="window.__xss=1">';
     }
     await papi.close();
     await ectx.close();
+  }
+
+  // ---- Part 4: the Time Machine (superadmin console) ----
+  // Self-contained: it publishes its own newer version first, so it holds on a server where the parts
+  // above already published several times. "old" is the version that was live when it started.
+  const tctx = await b.newContext({ viewport: { width: 1600, height: 1000 } });
+  const tapi = await b.newContext({ baseURL: BASE });
+  const tlogin = await tapi.request.post('/api/auth/login', { data: { loginId: 'superadmin.demo@gmail.com', password: PW } });
+  const theaders = { 'X-CSRF-Token': (await tlogin.json()).csrfToken, Origin: BASE };
+  const revisions = async () => (await tapi.request.get('/api/m/site/revisions?pageSize=100')).json();
+  const revisionDoc = async (id) => (await (await tapi.request.get(`/api/m/site/revisions/${id}`)).json()).document;
+  const tStartDoc = (await (await tapi.request.get('/api/m/site/draft')).json()).document;
+  const TM_HEADING = 'Time Machine heading';
+  try {
+    const before = await revisions();
+    const old = before.rows.find((r) => r.isCurrent);
+    assert.ok(old, 'a revision is live');
+    const oldHeading = hero(await revisionDoc(old.RevisionId)).settings.headingLine1;
+    assert.notEqual(oldHeading, TM_HEADING);
+    {
+      const draft = await (await tapi.request.get('/api/m/site/draft')).json();
+      hero(draft.document).settings.headingLine1 = TM_HEADING;
+      const saved = await tapi.request.put('/api/m/site/draft', { headers: theaders, data: { document: draft.document, baseVersion: draft.version } });
+      assert.equal(saved.status(), 200, `save draft: ${await saved.text()}`);
+      const pub = await tapi.request.post('/api/m/site/publish', { headers: theaders, data: { draftVersion: (await saved.json()).version, expectedRevisionId: draft.publishedRevisionId, confirm: true } });
+      assert.equal(pub.status(), 200, `publish: ${await pub.text()}`);
+    }
+    const mid = await revisions();
+    const live = mid.rows.find((r) => r.isCurrent);
+    assert.equal(live.VersionNo, old.VersionNo + 1, 'the new publish is the next version');
+    const oldDoc = await revisionDoc(old.RevisionId);
+    const liveDoc = await revisionDoc(live.RevisionId);
+
+    const tm = await tctx.newPage();
+    watch(tm, 'time machine');
+    await tm.goto(`${BASE}/superadmin/`, { waitUntil: 'networkidle' });
+    await tm.fill('#cid', 'superadmin.demo@gmail.com'); await tm.fill('#cpw', PW);
+    await tm.getByRole('button', { name: 'Sign in' }).click();
+    await tm.waitForSelector('.console');
+    assert.ok((await tm.locator('.side-nav a').allInnerTexts()).includes('Time Machine'), 'superadmin sees Time Machine');
+
+    // 1. The list shows v1 (initial), the old version and the new one, and only the new one is Live.
+    await tm.goto(`${BASE}/superadmin/#/history`, { waitUntil: 'networkidle' });
+    await tm.waitForSelector('.tm-list .tbl tbody tr');
+    const rowOf = (n) => tm.locator(`.tm-list .tbl tbody tr[data-version="${n}"]`);
+    for (const n of [1, old.VersionNo, live.VersionNo]) assert.equal(await rowOf(n).count(), 1, `the list has v${n}`);
+    assert.ok(await rowOf(1).getByText('Initial', { exact: true }).count(), 'v1 is the initial version');
+    assert.ok(await rowOf(live.VersionNo).getByText('Live', { exact: true }).count(), 'the new version is Live');
+    assert.equal(await rowOf(old.VersionNo).getByText('Live', { exact: true }).count(), 0, 'the old version is not Live');
+    assert.equal(await tm.locator('.tm-list .badge', { hasText: /^Live$/ }).count(), 1, 'exactly one Live badge');
+    await tm.screenshot({ path: `${SHOTS}/time_machine_list.png` });
+
+    // 2. Opening the old version compares it with the live one: the hero heading changed.
+    await rowOf(old.VersionNo).click();
+    await tm.waitForFunction((id) => location.hash === `#/history/${id}`, old.RevisionId, { timeout: 5000 });
+    await tm.waitForSelector('.tm-detail .tm-diff');
+    assert.equal(await tm.locator('#tm-compare').inputValue(), 'current', 'compares with the live version by default');
+    await tm.locator('.tm-diff').getByText('Hero (Heading line 1)').waitFor({ timeout: 5000 });
+    // The preview draws the old version, read-only.
+    const tf = tm.frames().find((x) => x.url().endsWith('/site/preview.html'));
+    assert.ok(tf, 'the detail shows the preview frame');
+    await tf.waitForSelector(`.hero .h1-a:has-text("${oldHeading}")`, { timeout: 10000 });
+    await tf.locator('.hero .h1-a').click(); // a select message from the frame changes nothing here
+    assert.ok(tm.url().endsWith(`#/history/${old.RevisionId}`), 'clicking in the preview does not leave the detail');
+    const tFrameWidth = () => tm.locator('iframe.se-frame').evaluate((el) => el.offsetWidth);
+    assert.equal(await tFrameWidth(), 1280, 'desktop width');
+    await tm.getByRole('button', { name: 'Mobile', exact: true }).click();
+    assert.equal(await tFrameWidth(), 390, 'mobile width');
+    await tm.getByRole('button', { name: 'Desktop', exact: true }).click();
+    // Against the draft (which matches the live version now) the same change shows.
+    await tm.locator('#tm-compare').selectOption('draft');
+    await tm.locator('.tm-diff').getByText('Hero (Heading line 1)').waitFor({ timeout: 5000 });
+    await tm.locator('#tm-compare').selectOption('current');
+    await tm.locator('.tm-diff').getByText('Hero (Heading line 1)').waitFor({ timeout: 5000 });
+    await tm.screenshot({ path: `${SHOTS}/time_machine_detail.png` });
+
+    // 3. Restore asks first, then opens the editor on the old heading; the public site keeps the live one.
+    await tm.getByRole('button', { name: 'Restore to draft' }).click();
+    const rdlg = tm.locator('dialog.dlg[open]');
+    await rdlg.getByText('This replaces your current draft. Published history is kept.', { exact: true }).waitFor({ timeout: 5000 });
+    await rdlg.getByRole('button', { name: 'Restore to draft' }).click();
+    await tm.waitForFunction(() => location.hash === '#/website', null, { timeout: 8000 });
+    await tm.waitForSelector('.site-editor iframe.se-frame');
+    const ef2 = tm.frames().find((x) => x.url().endsWith('/site/preview.html'));
+    await ef2.waitForSelector(`.hero .h1-a:has-text("${oldHeading}")`, { timeout: 10000 });
+    const pubVisitor = await (await b.newContext()).newPage();
+    watch(pubVisitor, 'time machine visitor');
+    await pubVisitor.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await pubVisitor.waitForSelector('.hero h1');
+    assert.equal((await pubVisitor.locator('.hero .h1-a').innerText()).trim(), TM_HEADING, 'the public site still shows the live version');
+
+    // 4. Publishing makes a new version of kind "restore" from the old one; history is unchanged.
+    await tm.getByRole('button', { name: 'Publish', exact: true }).click();
+    const pdlg = tm.locator('dialog.dlg[open]');
+    await pdlg.locator('.se-publish-summary').waitFor({ timeout: 8000 });
+    const anyway2 = pdlg.getByLabel('Publish anyway');
+    if (await anyway2.count()) await anyway2.check();
+    await pdlg.getByRole('button', { name: 'Publish now' }).click();
+    await tm.waitForSelector(`text=Published version ${live.VersionNo + 1}`, { timeout: 8000 });
+    const after = await revisions();
+    assert.equal(after.total, before.total + 2, 'two new versions in this part');
+    const top = after.rows[0];
+    assert.equal(top.VersionNo, live.VersionNo + 1);
+    assert.equal(top.Kind, 'restore', 'the new version is a restore');
+    assert.equal(top.SourceRevisionId, old.RevisionId, 'restored from the old version');
+    assert.equal(top.isCurrent, true);
+    assert.deepEqual(await revisionDoc(old.RevisionId), oldDoc, 'the old version is unchanged');
+    assert.deepEqual(await revisionDoc(live.RevisionId), liveDoc, 'the replaced version is unchanged');
+    await pubVisitor.reload({ waitUntil: 'networkidle' });
+    await pubVisitor.waitForSelector('.hero h1');
+    assert.equal((await pubVisitor.locator('.hero .h1-a').innerText()).trim(), oldHeading, 'the public site shows the restored heading');
+    await pubVisitor.context().close();
+
+    await tm.goto(`${BASE}/superadmin/#/history`, { waitUntil: 'networkidle' });
+    await tm.waitForSelector(`.tm-list .tbl tbody tr[data-version="${top.VersionNo}"]`);
+    assert.ok(await rowOf(top.VersionNo).getByText(`Restored from v${old.VersionNo}`).count(), 'the list says where the restore came from');
+    assert.ok(await rowOf(top.VersionNo).getByText('Live', { exact: true }).count(), 'the restore is Live');
+    await tm.screenshot({ path: `${SHOTS}/time_machine_restored.png` });
+    assert.equal(await tm.locator('.tm-list .tbl tbody tr').count(), Math.min(after.total, 25), 'one row per version on the first page');
+  } finally {
+    // Leave the published site as this part found it.
+    const draft = await (await tapi.request.get('/api/m/site/draft')).json();
+    const current = (await revisions()).rows.find((x) => x.isCurrent);
+    if (!current || JSON.stringify(await revisionDoc(current.RevisionId)) !== JSON.stringify(tStartDoc)) {
+      const saved = await tapi.request.put('/api/m/site/draft', { headers: theaders, data: { document: tStartDoc, baseVersion: draft.version } });
+      if (saved.status() === 200) {
+        await tapi.request.post('/api/m/site/publish', { headers: theaders, data: { draftVersion: (await saved.json()).version, expectedRevisionId: draft.publishedRevisionId, confirm: true } });
+      }
+    }
+    await tapi.close();
+    await tctx.close();
   }
 
   // The lead image "x" may 404 if it were ever created; it was not, so there must be no errors at all.
