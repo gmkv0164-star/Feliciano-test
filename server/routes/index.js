@@ -15,9 +15,12 @@ function describeFields(def) {
   return Object.entries(def.fields).map(([name, f]) => ({ name, type: f.type, required: !!f.required, nullable: !!f.nullable, createOnly: !!f.createOnly, max: f.max, min: f.min, values: f.values, default: f.default }));
 }
 
+/** The `add` helper used below: every route object carries `opts` ({} unless given, e.g. { rawBody }). */
+const routeAdder = (routes) => (method, path, auth, handler, opts = {}) => routes.push({ method, path, auth, handler, opts });
+
 function buildRoutes(s) {
   const routes = [];
-  const add = (method, path, auth, handler, opts) => routes.push(opts ? { method, path, auth, handler, opts } : { method, path, auth, handler });
+  const add = routeAdder(routes);
   const meta = (ctx) => ({ role: ctx.actor.Role, capabilities: capabilitiesFor(ctx.actor.Role) });
   const withAuthCookie = (ctx, result) => { ctx.setSessionCookie(result.session.token, result.session.maxAgeSec); return result.account; };
 
@@ -199,4 +202,4 @@ function buildRoutes(s) {
   add('DELETE', '/api/m/:resource/:id', guard, (ctx) => s.resourcesSvc.remove(def(ctx), ctx.params.id, ctx.actor, ctx.ip));
   return routes;
 }
-module.exports = { buildRoutes };
+module.exports = { buildRoutes, routeAdder };

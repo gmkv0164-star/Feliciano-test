@@ -3,7 +3,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { startServer, sessions, stubServices } = require('./helpers/harness');
-const { buildRoutes } = require('../server/routes');
+const net = require('node:net');
+const { buildRoutes, routeAdder } = require('../server/routes');
+const { Router } = require('../server/http/router');
 
 const MAX = 64 * 1024;
 const calls = [];
@@ -14,7 +16,7 @@ const mediaRoute = {
 };
 
 let srv;
-test.before(async () => { srv = await startServer({ routes: [mediaRoute, ...buildRoutes(stubServices())] }); });
+test.before(async () => { srv = await startServer({ routes: [mediaRoute, ...buildRoutes(stubServices())], config: { unreadBodyDrainMs: 1000 } }); });
 test.after(async () => { await srv.close(); });
 test.beforeEach(() => { calls.length = 0; });
 
@@ -57,6 +59,7 @@ function raw(path, { as, csrf, type, body = Buffer.alloc(0), chunked = false, he
 test('anonymous raw upload is 401 and the body is never read', async () => {
   const r = await raw('/api/m/media', { type: 'image/png', body: Buffer.alloc(10 * 1024 * 1024, 1) });
   assert.equal(r.status, 401);
+  assert.equal(r.headers.connection, 'close');
   assert.equal(calls.length, 0);
   assert.ok(r.elapsed < 3000, `took ${r.elapsed} ms`);
 });
@@ -64,6 +67,7 @@ test('anonymous raw upload is 401 and the body is never read', async () => {
 test('a role that is not allowed is refused before the body is read', async () => {
   const r = await raw('/api/m/media', { as: 'customer', type: 'image/png', body: Buffer.alloc(10 * 1024 * 1024, 1) });
   assert.equal(r.status, 403);
+  assert.equal(r.headers.connection, 'close');
   assert.equal(calls.length, 0);
   assert.ok(r.elapsed < 3000, `took ${r.elapsed} ms`);
 });
@@ -91,6 +95,7 @@ test('cross-site Origin is refused before the body is read', async () => {
 test('declared size over the cap is 413', async () => {
   const r = await raw('/api/m/media', { as: 'superadmin', type: 'image/png', body: Buffer.alloc(MAX + 1, 1) });
   assert.equal(r.status, 413);
+  assert.equal(r.headers.connection, 'close');
   assert.equal(r.json.error.code, 'PAYLOAD_TOO_LARGE');
   assert.equal(calls.length, 0);
 });
@@ -141,6 +146,7 @@ test('existing JSON routes unchanged: a 256 KB+ JSON body is still 413', async (
   const big = Buffer.from(JSON.stringify({ x: 'a'.repeat(256 * 1024) }));
   const r = await raw('/api/m/orders', { as: 'admin', type: 'application/json', body: big });
   assert.equal(r.status, 413);
+  assert.equal(r.headers.connection, 'close');
   assert.equal(r.json.error.code, 'PAYLOAD_TOO_LARGE');
   const ok = await srv.call('POST', '/api/m/orders', { as: 'admin', body: { a: 1 } });
   assert.equal(ok.status, 201);
@@ -158,7 +164,6 @@ test('JSON routes never expose ctx.rawBody', async () => {
 });
 
 test('router.add stores opts; routes without opts get {}', () => {
-  const { Router } = require('../server/http/router');
   const router = new Router();
   const opts = { rawBody: { maxBytes: 1, types: ['image/png'] } };
   router.add('POST', '/api/x', 'public', () => {}, opts);
@@ -166,3 +171,76 @@ test('router.add stores opts; routes without opts get {}', () => {
   assert.equal(router.match('POST', '/api/x').route.opts, opts);
   assert.deepEqual(router.match('POST', '/api/y').route.opts, {});
 });
+
+/**
+ * A raw TCP client that sends the request head and then body bytes for as long as the socket lets it
+ * (or a few bytes and then nothing, when `stall` is set). It records the reply it reads and when the
+ * server closed the connection.
+ */
+function hostileUpload(base, { stall = false } = {}) {
+  const url = new URL(base);
+  return new Promise((resolve) => {
+    const started = Date.now();
+    let reply = ''; let sent = 0; let replyAt = null; let open = true;
+    const sock = net.connect(Number(url.port), url.hostname, () => {
+      sock.write('POST /api/m/media HTTP/1.1\r\nHost: x\r\nContent-Type: image/png\r\nContent-Length: 1000000000\r\n\r\n');
+      const chunk = Buffer.alloc(64 * 1024, 1);
+      if (stall) { sock.write(chunk.subarray(0, 10)); return; }
+      const pump = () => { while (open) { sent += chunk.length; if (!sock.write(chunk)) return sock.once('drain', pump); } };
+      pump();
+    });
+    sock.on('data', (d) => { if (replyAt === null) replyAt = Date.now() - started; reply += d.toString('latin1'); });
+    sock.on('error', () => {});
+    sock.on('close', () => { open = false; resolve({ reply, replyAt, closedAt: Date.now() - started, sent }); });
+  });
+}
+
+test('a client that keeps sending after a refusal gets the reply first, then the server closes the socket', async () => {
+  const s2 = await startServer({ routes: [mediaRoute], config: { unreadBodyDrainMs: 400 } });
+  const r = await hostileUpload(s2.base);
+  await s2.close();
+  assert.match(r.reply, /^HTTP\/1\.1 401 /);
+  assert.match(r.reply, /\r\nconnection: close\r\n/i);
+  assert.ok(r.replyAt < 1000, `reply after ${r.replyAt} ms`);
+  assert.ok(r.closedAt < 3000, `socket closed after ${r.closedAt} ms`);
+  assert.ok(r.sent < 200 * 1024 * 1024, `client pushed ${r.sent} bytes`);
+});
+
+test('a client that stalls mid-upload after a refusal is cut off after the drain time', async () => {
+  const s2 = await startServer({ routes: [mediaRoute], config: { unreadBodyDrainMs: 300 } });
+  const r = await hostileUpload(s2.base, { stall: true });
+  await s2.close();
+  assert.match(r.reply, /^HTTP\/1\.1 401 /);
+  assert.ok(r.replyAt < 1000, `reply after ${r.replyAt} ms`);
+  assert.ok(r.closedAt >= 250 && r.closedAt < 3000, `socket closed after ${r.closedAt} ms`);
+});
+
+test('the routes/index add helper stores opts on every route', () => {
+  const routes = [];
+  const add = routeAdder(routes);
+  const opts = { rawBody: { maxBytes: 5, types: ['image/png'] } };
+  const handler = () => {};
+  add('POST', '/api/a', 'management', handler, opts);
+  add('GET', '/api/b', 'public', handler);
+  assert.deepEqual(routes[0], { method: 'POST', path: '/api/a', auth: 'management', handler, opts });
+  assert.equal(routes[0].opts, opts);
+  assert.deepEqual(routes[1].opts, {});
+  for (const r of buildRoutes(stubServices())) assert.equal(typeof r.opts, 'object', `${r.method} ${r.path}`);
+});
+
+test('router.add rejects a misconfigured rawBody spec', () => {
+  const router = new Router();
+  const bad = [
+    null, 'yes', {},
+    { maxBytes: 10 }, { maxBytes: 10, types: [] }, { maxBytes: 10, types: 'image/png' }, { maxBytes: 10, types: ['image/png', 3] }, { maxBytes: 10, types: [''] },
+    { types: ['image/png'] }, { maxBytes: 0, types: ['image/png'] }, { maxBytes: -1, types: ['image/png'] }, { maxBytes: Infinity, types: ['image/png'] }, { maxBytes: NaN, types: ['image/png'] }, { maxBytes: '10', types: ['image/png'] },
+  ];
+  for (const spec of bad) assert.throws(() => router.add('POST', '/api/z', 'public', () => {}, { rawBody: spec }), TypeError, JSON.stringify(spec));
+  router.add('POST', '/api/n', 'public', () => {}, { rawBody: { maxBytes: 10, types: ['image/png'] } });
+  router.add('POST', '/api/f', 'public', () => {}, { rawBody: { maxBytes: () => 10, types: ['image/png'] } });
+  assert.throws(() => startServerSync([{ ...mediaRoute, opts: { rawBody: { maxBytes: 0, types: ['image/png'] } } }]), TypeError);
+});
+
+function startServerSync(routes) {
+  return require('../server/app').createApp({ routes, resolveSession: async () => null, config: {}, logger: { error() {} } });
+}

@@ -1,7 +1,16 @@
 'use strict';
+/** A raw-body spec is checked when the route is registered, so a mistake fails at startup, not on upload. */
+function checkRawBodySpec(method, pattern, spec) {
+  const where = `${method} ${pattern}: opts.rawBody`;
+  if (!spec || typeof spec !== 'object') throw new TypeError(`${where} must be an object.`);
+  if (!Array.isArray(spec.types) || spec.types.length === 0 || !spec.types.every((t) => typeof t === 'string' && t.length > 0)) throw new TypeError(`${where}.types must be a non-empty array of strings.`);
+  const m = spec.maxBytes;
+  if (typeof m !== 'function' && !(typeof m === 'number' && Number.isFinite(m) && m > 0)) throw new TypeError(`${where}.maxBytes must be a positive finite number or a function.`);
+}
 class Router {
   constructor() { this.routes = []; }
   add(method, pattern, auth, handler, opts = {}) {
+    if (opts && opts.rawBody !== undefined) checkRawBodySpec(method, pattern, opts.rawBody);
     const keys = [];
     const re = new RegExp('^' + pattern.replace(/\/:([A-Za-z]+)/g, (_, k) => { keys.push(k); return '/([^/]+)'; }) + '/?$');
     this.routes.push({ method, pattern, re, keys, auth, handler, opts: opts || {} });

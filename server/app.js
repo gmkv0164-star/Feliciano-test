@@ -16,7 +16,7 @@ const MAX_BODY = 256 * 1024;
 /**
  * Buffers the request body up to `limit` bytes. Over the limit it rejects with 413, stops buffering and
  * discards the rest rather than destroying the socket, so the error response can still be delivered;
- * the error path then closes the connection (see `closeIfUnread`).
+ * the error path then closes the connection (see `replyThenDrain`).
  */
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
@@ -45,9 +45,9 @@ async function readJson(req) {
  * Type and declared size are checked before a single body byte is read.
  */
 async function readRawBody(req, spec) {
-  const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const type = mediaType(req);
   if (!type || !spec.types.includes(type)) throw new AppError(415, 'UNSUPPORTED_MEDIA_TYPE', `Send one of: ${spec.types.join(', ')}.`);
-  const max = typeof spec.maxBytes === 'function' ? spec.maxBytes(type) : spec.maxBytes;
+  const max = rawCap(spec, type);
   const declared = req.headers['content-length'];
   if (declared !== undefined && Number(declared) > max) throw new AppError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large.');
   const buf = await readBody(req, max);
@@ -56,32 +56,49 @@ async function readRawBody(req, spec) {
 }
 
 /**
- * A request refused before its body was fully read (401/403/413/415 on an upload) must neither keep
- * the client waiting nor make us buffer the body. The response says `Connection: close`; once it is
- * flushed, Node would normally destroy the socket at once, and closing a socket with unread bytes
- * sends a TCP reset that can wipe the response before the client reads it. So instead we half-close
- * (FIN after the response) and discard whatever the client is still sending - never buffering it -
- * until it finishes, or until DRAIN_MAX bytes or DRAIN_MS have passed, then destroy the socket.
+ * Media type of the request (before any `;`, lower-cased), and the byte cap a raw-body spec gives it.
  */
-const DRAIN_MAX = 32 * 1024 * 1024;
+const mediaType = (req) => String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+const rawCap = (spec, type) => (typeof spec.maxBytes === 'function' ? spec.maxBytes(type) : spec.maxBytes);
+
+/**
+ * How many bytes, and for how long, we keep discarding the rest of an upload we refused before
+ * reading it. Raw routes allow max(their own cap, 1 MB); every other route 1 MB.
+ */
+const DRAIN_MIN = 1024 * 1024;
 const DRAIN_MS = 10000;
-function closeIfUnread(req, res) {
-  if (req.complete || res.headersSent) return;
+
+/**
+ * Sends an error reply for a request whose body was not (fully) read - an upload refused with
+ * 401/403/413/415 - without making the client wait and without buffering the body.
+ *
+ * The whole reply (status, headers with Content-Length and `Connection: close`, JSON) is written at
+ * once, so the client has a complete response immediately. `res.end()` is held back while the rest of
+ * the body is read and thrown away, because closing a socket that still has unread bytes makes the OS
+ * send a TCP reset, which can wipe the reply before the client has read it.
+ *  - The body ends: `res.end()`, and Node closes the connection normally.
+ *  - More than `cap` bytes arrive: we stop reading (TCP flow control then stalls the client) and
+ *    half-close with `socket.end()`. A normal client already has the full reply and closes its side.
+ *  - Still open after `ms`: the socket is destroyed.
+ */
+function replyThenDrain(req, res, payload, cap, ms) {
+  const buf = Buffer.from(payload, 'utf8');
   res.setHeader('Connection', 'close');
+  res.setHeader('Content-Length', buf.length);
+  res.write(buf);
   const socket = req.socket;
-  if (!socket || socket.destroyed) return;
-  // Discard (never buffer) the rest of the body while the request is still attached to the socket,
-  // so Node keeps reading it even if it had paused the socket for backpressure.
-  let drained = 0;
-  req.removeAllListeners('data');
-  req.on('data', (c) => { drained += c.length; if (drained > DRAIN_MAX) socket.destroy(); });
+  let seen = 0; let reading = true;
+  const timer = setTimeout(() => socket.destroy(), ms);
+  timer.unref();
+  socket.once('close', () => clearTimeout(timer));
+  const stopReading = () => { reading = false; req.removeListener('data', onData); req.pause(); };
+  function onData(c) {
+    seen += c.length;
+    if (seen > cap) { stopReading(); socket.end(); }
+  }
+  req.on('data', onData);
+  req.once('end', () => { if (!reading) return; stopReading(); clearTimeout(timer); res.end(); });
   req.resume();
-  socket.destroySoon = function destroySoonAfterDrain() {
-    const timer = setTimeout(() => socket.destroy(), DRAIN_MS);
-    timer.unref();
-    socket.once('close', () => clearTimeout(timer));
-    socket.end();
-  };
 }
 
 /**
@@ -102,7 +119,7 @@ function authorize(auth, params, method, account) {
  * @param {object} deps
  *  - routes: [{method, path, auth, handler}]
  *  - resolveSession(token) -> Promise<{account, csrf} | null>
- *  - config: { publicOrigin, secureCookies, trustProxy, cookieName, publicDir, apiRateLimit }
+ *  - config: { publicOrigin, secureCookies, trustProxy, cookieName, publicDir, apiRateLimit, unreadBodyDrainMs }
  *  - logger
  */
 function createApp({ routes, resolveSession, config, logger = console, limiters = {} }) {
@@ -125,13 +142,27 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
     res.end(payload);
   }
 
-  async function handleApi(req, res, url) {
+  /** An error reply; when the request body is still unread it is drained after the reply (see replyThenDrain). */
+  function sendError(req, res, state, status, body) {
+    if (req.complete || res.headersSent || !req.socket || req.socket.destroyed) return send(res, status, body);
+    res.statusCode = status;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    replyThenDrain(req, res, JSON.stringify(body), state.drainCap, config.unreadBodyDrainMs || DRAIN_MS);
+  }
+
+  async function handleApi(req, res, url, state) {
     const ip = clientIp(req);
     if (!(await apiLimiter.take(ip))) throw tooMany();
     const m = router.match(req.method, url.pathname);
     if (m.notFound) throw new AppError(404, 'NOT_FOUND', 'Unknown endpoint.');
     if (m.methodNotAllowed) throw new AppError(405, 'METHOD_NOT_ALLOWED', 'Method not allowed.');
     const { route, params } = m;
+    const rawSpec = route.opts.rawBody;
+    if (rawSpec) {
+      const type = mediaType(req);
+      if (rawSpec.types.includes(type)) state.drainCap = Math.max(rawCap(rawSpec, type), DRAIN_MIN);
+    }
 
     if (UNSAFE.has(req.method) && !originAllowed(req, config.publicOrigin)) throw forbidden('Cross-site request blocked.');
 
@@ -145,8 +176,8 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
 
     let body = {};
     let rawBody;
-    if (route.opts.rawBody) {
-      rawBody = await readRawBody(req, route.opts.rawBody);
+    if (rawSpec) {
+      rawBody = await readRawBody(req, rawSpec);
     } else if (UNSAFE.has(req.method)) {
       const ct = String(req.headers['content-type'] || '');
       if (!ct.toLowerCase().startsWith('application/json') && Number(req.headers['content-length'] || 0) > 0) throw new AppError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Send application/json.');
@@ -168,19 +199,19 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
 
   return async function handler(req, res) {
     const requestId = crypto.randomBytes(4).toString('hex');
+    const state = { drainCap: DRAIN_MIN };
     let pathname = '';
     try { pathname = new URL(req.url, 'http://local').pathname; } catch { /* malformed URL: not framable */ }
     applySecurityHeaders(res, { secure: config.secureCookies, framable: pathname === PREVIEW_PATH });
     try {
       const url = new URL(req.url, 'http://local');
-      if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
+      if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url, state);
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Method not allowed.' } });
       return await serveStatic(req, res, url.pathname);
     } catch (err) {
-      closeIfUnread(req, res);
-      if (err instanceof AppError) return send(res, err.status, { error: { code: err.code, message: err.message, details: err.details } });
+      if (err instanceof AppError) return sendError(req, res, state, err.status, { error: { code: err.code, message: err.message, details: err.details } });
       logger.error(`[${requestId}] unhandled error:`, err && err.message);
-      return send(res, 500, { error: { code: 'INTERNAL', message: `Something went wrong. Reference ${requestId}.` } });
+      return sendError(req, res, state, 500, { error: { code: 'INTERNAL', message: `Something went wrong. Reference ${requestId}.` } });
     }
   };
 }
