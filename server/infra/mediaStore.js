@@ -31,15 +31,22 @@ function createDiskStore(root) {
       await fsp.mkdir(root, { recursive: true });
       await fsp.writeFile(file, buffer, { flag: 'wx' });
     },
-    /** `{ stream, bytes }`, or null when the file is missing. */
-    async stream(name) {
+    /**
+     * A readable stream with `bytes` (the whole file size), or null when the file is missing.
+     * `{ start, end }` (inclusive byte offsets, already checked against the size) reads a slice.
+     */
+    async stream(name, { start, end } = {}) {
       const file = full(name);
       let st;
       try { st = await fsp.stat(file); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
       if (!st.isFile()) return null;
-      const stream = fs.createReadStream(file);
+      const stream = fs.createReadStream(file, start === undefined ? {} : { start, end });
       stream.bytes = st.size;
       return stream;
+    },
+    /** Size in bytes, or null when the file is missing. */
+    async fileSize(name) {
+      try { const st = await fsp.stat(full(name)); return st.isFile() ? st.size : null; } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
     },
     async exists(name) {
       try { return (await fsp.stat(full(name))).isFile(); } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
@@ -60,14 +67,15 @@ function createMemoryStore() {
       if (files.has(name)) throw new Error('A media file with that name already exists.');
       files.set(name, Buffer.from(buffer));
     },
-    async stream(name) {
+    async stream(name, { start, end } = {}) {
       checkName(name);
       const buf = files.get(name);
       if (!buf) return null;
-      const stream = Readable.from([buf]);
+      const stream = Readable.from([start === undefined ? buf : buf.subarray(start, end + 1)]);
       stream.bytes = buf.length;
       return stream;
     },
+    async fileSize(name) { checkName(name); const buf = files.get(name); return buf ? buf.length : null; },
     async exists(name) { checkName(name); return files.has(name); },
     async remove(name) { checkName(name); files.delete(name); },
     /** Test helper: how many files are held. */

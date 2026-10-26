@@ -95,10 +95,15 @@ class MediaService {
   }
 
   async update(actor, id, body, ip = null) {
-    const fields = validateObject(UPDATE_FIELDS, body, { partial: true });
+    // An empty body is a no-op (the details dialog saved with nothing changed), not an error.
+    const isEmpty = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 0;
+    const fields = isEmpty ? {} : validateObject(UPDATE_FIELDS, body, { partial: true });
     const mediaId = this._id(id);
     return this.db.tx(async (t) => {
-      if (!(await this.repo.get(t, mediaId, { lock: true }))) throw notFound('That media item was not found.');
+      const current = await this.repo.get(t, mediaId, { lock: true });
+      if (!current) throw notFound('That media item was not found.');
+      // Nothing to change: no write, no audit row, UpdatedAt untouched.
+      if (!Object.keys(fields).length) return current;
       await this.repo.update(t, mediaId, fields);
       await this.audit.record(t, { actor, action: 'media.update', entityType: 'media', entityId: mediaId, summary: { fields: Object.keys(fields) }, ip });
       return this.repo.get(t, mediaId);
@@ -144,11 +149,13 @@ class MediaService {
     const outcome = await this.db.tx(async (t) => {
       const row = await this.repo.get(t, mediaId, { lock: true });
       if (!row) throw notFound('That media item was not found.');
-      const usage = usageOf((await this.site.mediaUsage(t, [mediaId]))[0]);
+      // Locked read: a draft save that adds this id waits for us, or we wait for it and see its usage.
+      const usage = usageOf((await this.site.mediaUsage(t, [mediaId], { lock: true }))[0]);
       if (usage.draft || usage.live) {
         throw new AppError(409, 'MEDIA_IN_USE', 'This media is used by the draft or the live site.', { draft: usage.draft, live: usage.live });
       }
       if (usage.revisions > 0) {
+        if (row.ArchivedAt) return { archived: true }; // already archived: nothing changes, nothing to audit
         await this.repo.archive(t, mediaId);
         await this.audit.record(t, { actor, action: 'media.archive', entityType: 'media', entityId: mediaId, summary: { revisions: usage.revisions }, ip });
         return { archived: true };
@@ -161,15 +168,24 @@ class MediaService {
     return outcome;
   }
 
-  /** For GET /media/:id. Archived media is still served. Null when the row or its file is missing. */
-  async open(id) {
+  /**
+   * For GET /media/:id. Archived media is still served. Null when the row or its file is missing.
+   * `rangeFor(size)` (optional) picks a byte range once the size is known: it returns
+   * { start, end } (inclusive) for a slice, null for the whole file, or 'unsatisfiable'.
+   * Result: { mime, bytes (whole size), stream, range } or { mime, bytes, unsatisfiable: true }.
+   */
+  async open(id, rangeFor = null) {
     const mediaId = toId(id);
     if (mediaId === null) return null;
     const row = await this.repo.get(this.db, mediaId);
     if (!row) return null;
-    const stream = await this.store.stream(row.StoredName);
+    const size = await this.store.fileSize(row.StoredName);
+    if (size === null) return null;
+    const range = rangeFor ? rangeFor(size) : null;
+    if (range === 'unsatisfiable') return { mime: row.Mime, bytes: size, unsatisfiable: true };
+    const stream = await this.store.stream(row.StoredName, range || undefined);
     if (!stream) return null;
-    return { mime: row.Mime, bytes: stream.bytes, stream };
+    return { mime: row.Mime, bytes: stream.bytes, stream, range: range || null };
   }
 
   _id(id) {

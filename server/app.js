@@ -17,6 +17,26 @@ const MAX_BODY = 256 * 1024;
 const MEDIA_PATH = /^\/media\/(\d{1,9})$/;
 
 /**
+ * One byte range from a Range header against a file of `size` bytes: { start, end } (inclusive),
+ * 'unsatisfiable', or null to ignore the header and send the whole file (malformed, not bytes, or
+ * several ranges, which are not supported).
+ */
+function parseRange(header, size) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(header).trim());
+  if (!m || (m[1] === '' && m[2] === '')) return null;
+  if (m[1] === '') {
+    const suffix = Number(m[2]);
+    if (suffix === 0 || size === 0) return 'unsatisfiable';
+    return { start: Math.max(0, size - suffix), end: size - 1 };
+  }
+  const start = Number(m[1]);
+  const end = m[2] === '' ? Infinity : Number(m[2]);
+  if (!Number.isSafeInteger(start) || (end !== Infinity && !Number.isSafeInteger(end)) || end < start) return null;
+  if (start >= size) return 'unsatisfiable';
+  return { start, end: Math.min(end, size - 1) };
+}
+
+/**
  * Buffers the request body up to `limit` bytes. Over the limit it rejects with 413, stops buffering and
  * discards the rest rather than destroying the socket, so the error response can still be delivered;
  * the error path then closes the connection (see `replyThenDrain`).
@@ -168,16 +188,34 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
     res.end('Not found');
   }
 
-  /** Public, no session. Archived media is still served so old revisions and restores render. */
+  /**
+   * Public, no session, but counted against the same allowance as /api. Archived media is still
+   * served so old revisions and restores render. A single byte range gets 206 (video seeking).
+   */
   async function serveMedia(req, res, id) {
-    const file = media ? await media.open(id) : null;
+    if (!(await apiLimiter.take(clientIp(req)))) throw tooMany();
+    const header = req.headers.range;
+    const file = media ? await media.open(id, header ? (size) => parseRange(header, size) : null) : null;
     if (!file) return notFoundText(res);
-    res.statusCode = 200;
-    res.setHeader('Content-Type', file.mime);
+    res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'public, max-age=300');
+    if (file.unsatisfiable) {
+      res.statusCode = 416;
+      res.setHeader('Content-Range', `bytes */${file.bytes}`);
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      return res.end('Range not satisfiable');
+    }
+    res.setHeader('Content-Type', file.mime);
     res.setHeader('Content-Disposition', 'inline');
-    res.setHeader('Content-Length', file.bytes);
+    if (file.range) {
+      res.statusCode = 206;
+      res.setHeader('Content-Range', `bytes ${file.range.start}-${file.range.end}/${file.bytes}`);
+      res.setHeader('Content-Length', file.range.end - file.range.start + 1);
+    } else {
+      res.statusCode = 200;
+      res.setHeader('Content-Length', file.bytes);
+    }
     if (req.method === 'HEAD') { file.stream.destroy(); return res.end(); }
     pipeline(file.stream, res, (err) => {
       if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') logger.error(`media ${id}: stream failed:`, err.message);

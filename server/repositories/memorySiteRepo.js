@@ -88,7 +88,8 @@ function createMemorySiteRepo({ media = null } = {}) {
         .map((id) => ({ MediaId: id, ArchivedAt: clone(findMedia(id).ArchivedAt ?? null) }));
     },
 
-    async mediaUsage(_exec, mediaIds) {
+    /** `{ lock }` is accepted for parity with the SQL repository; a single-threaded map needs no lock. */
+    async mediaUsage(_exec, mediaIds, _opts = {}) {
       const live = state.pointer ? state.pointer.CurrentRevisionId : null;
       return validIds(mediaIds).map((id) => {
         const rows = state.usage.filter((u) => u.MediaId === id);

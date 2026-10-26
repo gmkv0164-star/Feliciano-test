@@ -377,3 +377,119 @@ test('routes: media rows are registered before the generic resource block', () =
   assert.equal(upload.opts.rawBody.maxBytes('image/png'), MEDIA_LIMITS.image);
   assert.deepEqual(upload.auth, { resource: 'media', action: 'create' });
 });
+
+// ---- R22: locked usage check, byte ranges, rate limit, quieter audits ----
+
+test('R22: remove reads usage with a lock inside the transaction', async () => {
+  const w = world();
+  const row = await w.media.upload(actor, { buffer: png(4, 4), declaredType: 'image/png' });
+  const calls = [];
+  const spySite = { mediaUsage: (exec, list, opts) => { calls.push(opts); return w.siteRepo.mediaUsage(exec, list, opts); } };
+  const media = new MediaService({ db: w.db, repo: w.mediaRepo, store: w.store, audit: w.audit, site: spySite });
+  await media.list({});
+  await media.remove(actor, row.MediaId, { confirm: true });
+  assert.deepEqual(calls, [undefined, { lock: true }]);
+  // The SQL repository uses a literal hint on dbo.SiteMediaUsage only when asked.
+  const { siteRepo } = require('../server/repositories/siteRepo');
+  const seen = [];
+  const exec = { query: async (sql) => { seen.push(sql); return []; } };
+  await siteRepo.mediaUsage(exec, [1]);
+  await siteRepo.mediaUsage(exec, [1], { lock: true });
+  assert.doesNotMatch(seen[0], /UPDLOCK/);
+  assert.match(seen[1], /FROM dbo\.SiteMediaUsage u WITH \(UPDLOCK, HOLDLOCK\)/);
+});
+
+test('R22: removing an already archived item again adds no audit row', async () => {
+  const w = world();
+  const row = await w.media.upload(actor, { buffer: png(4, 4), declaredType: 'image/png' });
+  await edit(w, useImage(row.MediaId));
+  await publishNow(w);
+  await edit(w, dropImage);
+  await publishNow(w);
+  // Now only an old revision uses it... except the second publish is live and has no image.
+  assert.deepEqual(await w.media.remove(actor, row.MediaId, { confirm: true }), { archived: true });
+  const before = w.audit.entries.length;
+  const archivedAt = (await w.mediaRepo.get(null, row.MediaId)).ArchivedAt;
+  assert.deepEqual(await w.media.remove(actor, row.MediaId, { confirm: true }), { archived: true });
+  assert.equal(w.audit.entries.length, before);
+  assert.deepEqual((await w.mediaRepo.get(null, row.MediaId)).ArchivedAt, archivedAt);
+});
+
+test('R22: an update with no fields returns the row unchanged, without an audit row', async () => {
+  const w = world();
+  const row = await w.media.upload(actor, { buffer: png(4, 4), declaredType: 'image/png', name: 'a.png' });
+  const before = w.audit.entries.length;
+  const same = await w.media.update(actor, row.MediaId, {});
+  assert.deepEqual(same, row);
+  assert.equal(w.audit.entries.length, before);
+  await rejects(w.media.update(actor, 999, {}), 404);
+});
+
+test('R22: stores stream a byte range', async () => {
+  const buf = Buffer.from('0123456789');
+  const name = `${'c'.repeat(32)}.png`;
+  const mem = createMemoryStore();
+  await mem.put(name, buf);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'media-'));
+  const disk = createDiskStore(root);
+  await disk.put(name, buf);
+  for (const store of [mem, disk]) {
+    const s = await store.stream(name, { start: 2, end: 5 });
+    assert.equal(s.bytes, 10, 'bytes is the whole file size');
+    assert.equal((await readAll(s)).toString(), '2345');
+    assert.equal((await readAll(await store.stream(name))).toString(), '0123456789');
+  }
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('R22: /media/:id honours a single byte range', async () => {
+  const w = await httpWorld();
+  try {
+    const buf = gif(10, 10);
+    const row = await (await rawCall(w.srv.base, 'POST', '/api/m/media', { type: 'image/gif', body: buf })).json();
+    const url = `${w.srv.base}/media/${row.MediaId}`;
+    const full = await fetch(url);
+    assert.equal(full.headers.get('accept-ranges'), 'bytes');
+    const r1 = await fetch(url, { headers: { range: 'bytes=0-3' } });
+    assert.equal(r1.status, 206);
+    assert.equal(r1.headers.get('content-range'), `bytes 0-3/${buf.length}`);
+    assert.equal(r1.headers.get('content-length'), '4');
+    assert.deepEqual(Buffer.from(await r1.arrayBuffer()), buf.subarray(0, 4));
+    const r2 = await fetch(url, { headers: { range: 'bytes=6-' } });
+    assert.equal(r2.status, 206);
+    assert.equal(r2.headers.get('content-range'), `bytes 6-${buf.length - 1}/${buf.length}`);
+    assert.deepEqual(Buffer.from(await r2.arrayBuffer()), buf.subarray(6));
+    const r3 = await fetch(url, { headers: { range: 'bytes=-4' } });
+    assert.equal(r3.status, 206);
+    assert.deepEqual(Buffer.from(await r3.arrayBuffer()), buf.subarray(buf.length - 4));
+    const r4 = await fetch(url, { headers: { range: 'bytes=5-1000' } });
+    assert.equal(r4.status, 206);
+    assert.equal(r4.headers.get('content-range'), `bytes 5-${buf.length - 1}/${buf.length}`);
+    for (const bad of ['bytes=100-200', 'bytes=-0', `bytes=${buf.length}-`]) {
+      const r = await fetch(url, { headers: { range: bad } });
+      assert.equal(r.status, 416, bad);
+      assert.equal(r.headers.get('content-range'), `bytes */${buf.length}`);
+      await r.arrayBuffer();
+    }
+    const multi = await fetch(url, { headers: { range: 'bytes=0-1,4-5' } });
+    assert.equal(multi.status, 200);
+    assert.deepEqual(Buffer.from(await multi.arrayBuffer()), buf);
+    const head = await fetch(url, { method: 'HEAD', headers: { range: 'bytes=0-1' } });
+    assert.equal(head.status, 206);
+    assert.equal(head.headers.get('content-length'), '2');
+  } finally { await w.srv.close(); }
+});
+
+test('R22: /media/:id is rate limited with the API limiter', async () => {
+  const w = world();
+  const row = await w.media.upload(actor, { buffer: png(4, 4), declaredType: 'image/png' });
+  const srv = await startServer({ services: stubServices(), media: w.media, config: { apiRateLimit: 3 } });
+  try {
+    const codes = [];
+    for (let i = 0; i < 3; i++) { const r = await fetch(`${srv.base}/media/${row.MediaId}`); codes.push(r.status); await r.arrayBuffer(); }
+    const api = await srv.call('GET', '/api/m/media', { as: 'superadmin' });
+    codes.push(api.status);
+    assert.deepEqual(codes, [200, 200, 200, 429], 'one shared allowance for /media and /api');
+    assert.equal((await fetch(`${srv.base}/media/${row.MediaId}`)).status, 429);
+  } finally { await srv.close(); }
+});

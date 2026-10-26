@@ -9,6 +9,23 @@ const DRAFT_LOCKED = 'SELECT DocumentJson, Version, BaseRevisionId, RestoredFrom
 const POINTER = 'SELECT CurrentRevisionId FROM dbo.SitePublished WHERE Id = 1';
 const POINTER_LOCKED = 'SELECT CurrentRevisionId FROM dbo.SitePublished WITH (UPDLOCK, HOLDLOCK) WHERE Id = 1';
 
+const USAGE = `SELECT u.MediaId,
+              MAX(CASE WHEN u.Scope = 'draft' THEN 1 ELSE 0 END) AS InDraft,
+              MAX(CASE WHEN u.Scope = 'revision' AND u.RevisionId = sp.CurrentRevisionId THEN 1 ELSE 0 END) AS InLive,
+              SUM(CASE WHEN u.Scope = 'revision' THEN 1 ELSE 0 END) AS Revisions
+         FROM dbo.SiteMediaUsage u
+         LEFT JOIN dbo.SitePublished sp ON sp.Id = 1
+        WHERE u.MediaId IN (SELECT CAST(value AS INT) FROM OPENJSON(@ids))
+        GROUP BY u.MediaId`;
+const USAGE_LOCKED = `SELECT u.MediaId,
+              MAX(CASE WHEN u.Scope = 'draft' THEN 1 ELSE 0 END) AS InDraft,
+              MAX(CASE WHEN u.Scope = 'revision' AND u.RevisionId = sp.CurrentRevisionId THEN 1 ELSE 0 END) AS InLive,
+              SUM(CASE WHEN u.Scope = 'revision' THEN 1 ELSE 0 END) AS Revisions
+         FROM dbo.SiteMediaUsage u WITH (UPDLOCK, HOLDLOCK)
+         LEFT JOIN dbo.SitePublished sp ON sp.Id = 1
+        WHERE u.MediaId IN (SELECT CAST(value AS INT) FROM OPENJSON(@ids))
+        GROUP BY u.MediaId`;
+
 const ids = (list) => JSON.stringify([...new Set((list || []).filter((n) => Number.isInteger(n) && n > 0))]);
 
 const siteRepo = {
@@ -113,20 +130,12 @@ const siteRepo = {
   /**
    * Where each of `ids` is used: InDraft and InLive (the published revision) as 0/1, Revisions as
    * the number of revisions referencing it. Ids with no usage rows are absent from the result.
+   * With { lock: true } (inside a transaction) the usage rows are read WITH (UPDLOCK, HOLDLOCK), so
+   * a draft save racing a delete is serialised and the delete answers MEDIA_IN_USE.
    */
-  async mediaUsage(exec, mediaIds) {
+  async mediaUsage(exec, mediaIds, { lock = false } = {}) {
     if (!mediaIds || !mediaIds.length) return [];
-    return exec.query(
-      `SELECT u.MediaId,
-              MAX(CASE WHEN u.Scope = 'draft' THEN 1 ELSE 0 END) AS InDraft,
-              MAX(CASE WHEN u.Scope = 'revision' AND u.RevisionId = sp.CurrentRevisionId THEN 1 ELSE 0 END) AS InLive,
-              SUM(CASE WHEN u.Scope = 'revision' THEN 1 ELSE 0 END) AS Revisions
-         FROM dbo.SiteMediaUsage u
-         LEFT JOIN dbo.SitePublished sp ON sp.Id = 1
-        WHERE u.MediaId IN (SELECT CAST(value AS INT) FROM OPENJSON(@ids))
-        GROUP BY u.MediaId`,
-      { ids: p.text(ids(mediaIds)) },
-    );
+    return exec.query(lock ? USAGE_LOCKED : USAGE, { ids: p.text(ids(mediaIds)) });
   },
 };
 
