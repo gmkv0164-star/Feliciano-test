@@ -4,5 +4,6 @@ export * from './registry.js';
 export * from './document.js';
 export * from './defaultSite.js';
 export * from './diff.js';
+export * from './diffText.js';
 export * from './media.js';
 export * from './warnings.js';

@@ -101,7 +101,7 @@ test('saveDraft records usage and audits a summary, never the document', async (
   assert.ok(e);
   assert.equal(e.ip, '10.0.0.1');
   assert.equal(e.summary.version, 2);
-  assert.match(e.summary.changes, /heading/);
+  assert.match(e.summary.changes, /Menu highlight \(Heading\)/);
   const text = JSON.stringify(e.summary);
   assert.ok(text.length < 2000);
   assert.ok(!text.includes('"sections"'));

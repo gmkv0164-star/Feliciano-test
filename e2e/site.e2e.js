@@ -335,7 +335,7 @@ const XSS = '<img src=x onerror="window.__xss=1">';
     const puts = [];
     tabB.on('request', (r) => { if (r.method() === 'PUT' && r.url().endsWith('/api/m/site/draft')) puts.push(r.url()); });
     await ddlg.getByRole('button', { name: 'Keep my version' }).click();
-    await tabB.locator('dialog.dlg[open]').getByText('Home: changed hero (headingLine2)').waitFor({ timeout: 5000 });
+    await tabB.locator('dialog.dlg[open]').getByText('Home: changed Hero (Heading line 2)').waitFor({ timeout: 5000 });
     await tabB.locator('dialog.dlg[open]').getByRole('button', { name: 'Save my version' }).click();
     await waitStatus(tabB, 'Saved');
     assert.equal(puts.length, 1, 'keeping my version sends one PUT');

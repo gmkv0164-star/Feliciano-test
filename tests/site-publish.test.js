@@ -57,7 +57,7 @@ test('publish creates revision 2, moves pointer, rebases draft, audits', async (
   assert.equal(rev.SourceRevisionId, null);
   assert.equal(rev.PublishedByAccountId, 1);
   assert.match(rev.Summary, /Spring copy/);
-  assert.match(rev.Summary, /heading/);
+  assert.match(rev.Summary, /Heading/);
   assert.ok(rev.Summary.length <= 2000);
   assert.equal(JSON.parse(rev.DocumentJson).pages[0].sections[2].settings.heading, 'Fresh heading');
 

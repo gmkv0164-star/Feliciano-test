@@ -69,7 +69,7 @@ test('siteDiff reports a changed field, an added page, a moved section', async (
   assert.deepEqual(d.pages.added, [{ id: 'abcd1234', title: 'About' }]);
   const changed = d.pages.changed.find((p) => p.title === 'Home');
   assert.deepEqual(changed.sections.changed, [{ id: h.sections[0].id, type: 'hero', fields: ['headingLine1'] }]);
-  assert.equal(C.diffSummary(d), 'Home: changed hero (headingLine1); added page About');
+  assert.equal(C.diffSummary(d), 'Home: changed Hero (Heading line 1); added page About');
 
   const c = clone(a);
   const hs = home(c).sections;

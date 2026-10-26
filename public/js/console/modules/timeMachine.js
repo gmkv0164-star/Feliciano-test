@@ -183,7 +183,7 @@ async function detailView(id, { canRestore }) {
       const r = await post(`${API}/${meta.RevisionId}/restore`, { baseVersion: draft.version, confirm: true });
       const archived = Array.isArray(r.archivedMedia) ? r.archivedMedia.length : 0;
       toast(archived
-        ? `Version ${n} is now the draft. It uses ${archived} archived media ${archived === 1 ? 'item' : 'items'}, which still show.`
+        ? `Version ${n} is now the draft. ${archived} media ${archived === 1 ? 'item in it is' : 'items in it are'} archived — replace ${archived === 1 ? 'it' : 'them'} before you publish.`
         : `Version ${n} is now the draft`);
       location.hash = '#/website';
     } catch (e) {

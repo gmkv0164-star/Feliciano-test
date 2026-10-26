@@ -61,27 +61,4 @@ export function siteDiff(a, b) {
   return diff;
 }
 
-/** A short human-readable account of a diff, at most 2,000 characters. */
-export function diffSummary(diff) {
-  if (!diff || diff.isEmpty) return 'No changes';
-  const parts = [];
-  for (const p of diff.pages.changed) {
-    const bits = [];
-    const s = p.sections;
-    for (const c of s.changed) bits.push(`changed ${c.type} (${c.fields.join(', ')})`);
-    for (const x of s.added) bits.push(`added ${x.type}`);
-    for (const x of s.removed) bits.push(`removed ${x.type}`);
-    for (const x of s.moved) bits.push(`moved ${x.type}`);
-    if (p.meta.length) bits.push(`page details (${p.meta.join(', ')})`);
-    parts.push(`${p.title}: ${bits.join(', ')}`);
-  }
-  for (const p of diff.pages.added) parts.push(`added page ${p.title}`);
-  for (const p of diff.pages.removed) parts.push(`removed page ${p.title}`);
-  if (diff.settings.length) parts.push(`settings (${diff.settings.join(', ')})`);
-  if (diff.theme.length) parts.push(`theme (${diff.theme.join(', ')})`);
-  if (diff.navigation) parts.push('navigation');
-  if (diff.copy.length) parts.push(`wording (${diff.copy.length} ${diff.copy.length === 1 ? 'text' : 'texts'})`);
-  if (diff.checkout) parts.push('checkout');
-  const text = parts.join('; ');
-  return text.length <= 2000 ? text : `${text.slice(0, 1997)}...`;
-}
+// The words for a diff (diffSummary, diffGroups) live in ./diffText.js.
