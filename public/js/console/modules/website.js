@@ -13,6 +13,7 @@ import { openDialog, confirmDialog, toast, toastError } from '../../core/ui.js';
 import { SECTION_TYPES, SYSTEM_PAGES, siteDiff, diffSummary } from '../../site/content/index.js';
 import { createEditor } from '../site/model.js';
 import { sectionPanel, pagePanel, sitePanel } from '../site/panel.js';
+import { pickMedia } from '../site/mediaPicker.js';
 import { DEVICES, previewCanvas } from '../site/canvas.js';
 
 const AUTOSAVE_MS = 3000;
@@ -197,11 +198,11 @@ function buildEditor(first, { canEdit }) {
     panelMode = mode;
     let el;
     if (mode.kind === 'section' && page()?.sections.some((s) => s.id === mode.sectionId)) {
-      el = sectionPanel(editor, pageId, mode.sectionId, { focusPath });
+      el = sectionPanel(editor, pageId, mode.sectionId, { focusPath, pickMedia });
     } else if (mode.kind === 'page' && page()) {
-      el = pagePanel(editor, pageId, { focusPath });
+      el = pagePanel(editor, pageId, { focusPath, pickMedia });
     } else if (mode.kind === 'site') {
-      el = sitePanel(editor, { focusPath });
+      el = sitePanel(editor, { focusPath, pickMedia });
     } else {
       panelMode = { kind: 'none' };
       el = h('div', { class: 'se-panel se-empty' },

@@ -9,7 +9,7 @@ const append = (el, ...kids) => appendAll(el, kids);
 import {
   SECTION_TYPES, STYLE_FIELDS, SYSTEM_PAGES, PAYMENT_METHODS, SLUG_RE, RESERVED_SLUGS, LIMITS, ID_RE, newId, settingsSpec,
 } from '../../site/content/index.js';
-import { fieldControl, focusField, pickAssetMedia } from './fields.js';
+import { fieldControl, focusField, pickAssetMedia, pickMedia as libraryPicker } from './fields.js';
 import { guardedEditor, STALE_SECTION, STALE_PAGE } from './fieldkit.js';
 
 export { focusField, pickAssetMedia };
@@ -72,7 +72,7 @@ function freshId(doc) {
 
 // ---------- section ----------
 
-export function sectionPanel(editor, pageId, sectionId, { focusPath, pickMedia = pickAssetMedia } = {}) {
+export function sectionPanel(editor, pageId, sectionId, { focusPath, pickMedia = libraryPicker } = {}) {
   const doc = editor.doc;
   const pi = doc.pages.findIndex((p) => p.id === pageId);
   const page = doc.pages[pi];
@@ -123,7 +123,7 @@ function checkSlug(doc, page, slug) {
   if (doc.pages.some((p) => p !== page && p.slug === slug)) throw new Error('Another page already uses this address.');
 }
 
-export function pagePanel(editor, pageId, { pickMedia = pickAssetMedia, focusPath } = {}) {
+export function pagePanel(editor, pageId, { pickMedia = libraryPicker, focusPath } = {}) {
   const doc = editor.doc;
   const pi = doc.pages.findIndex((p) => p.id === pageId);
   const page = doc.pages[pi];
@@ -205,7 +205,7 @@ const FONT_LABELS = { display: 'Display serif (Libre Baskerville)', ui: 'Interfa
 const FONTS = ['display', 'ui', 'serif', 'sans'];
 const COLOR_LABELS = { primary: 'Primary', primaryDark: 'Primary, dark', accent: 'Accent', background: 'Page background', surface: 'Card surface', text: 'Text', muted: 'Muted text' };
 
-export function sitePanel(editor, { pickMedia = pickAssetMedia, tab = 'site', focusPath } = {}) {
+export function sitePanel(editor, { pickMedia = libraryPicker, tab = 'site', focusPath } = {}) {
   const docNow = () => editor.doc;
   const ctl = (spec, path, more = {}) => fieldControl(spec, editor.get(path), {
     pickMedia, ops: editor, linkTargets: linkTargets(editor.doc, null), label: spec.label, path, onChange: (v) => editor.set(path, v), ...more,

@@ -3,12 +3,25 @@
 // Part 1: the public website draws from the published site document.
 // Part 2: the editor's preview frame draws a draft it is sent by postMessage, and nothing else.
 // Part 3: the Website editor. Part 4: the Time Machine (history, compare, preview, restore).
+// Part 5: the media library and the editor's media picker.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const BASE = process.env.E2E_BASE || 'http://localhost:3100';
 const SHOTS = process.env.E2E_SHOTS || '/tmp/shots';
 const PW = 'demo-password-123';
 const XSS = '<img src=x onerror="window.__xss=1">';
+
+/** A valid RGB PNG of one flat colour, built here so no binary is committed. */
+function makePng(w, h, [r, g, bl]) {
+  const zlib = require('node:zlib');
+  const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (buf) => { let c = 0xffffffff; for (const x of buf) c = table[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type, 'latin1'), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: w }, () => [r, g, bl]).flat())]);
+  const raw = Buffer.concat(Array.from({ length: h }, () => row));
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
 
 (async () => {
   const b = await chromium.launch();
@@ -482,6 +495,145 @@ const XSS = '<img src=x onerror="window.__xss=1">';
     }
     await tapi.close();
     await tctx.close();
+  }
+
+  // ---- Part 5: the media library and the editor's media picker ----
+  // Two PNGs are built here (no binary is committed). The item is uploaded in the library, given alt
+  // text, picked as a hero collage image in the editor and published; delete is then refused (in
+  // use), a replacement keeps the id, and an SVG upload is refused with the server's message.
+  const mctx = await b.newContext({ viewport: { width: 1600, height: 1000 } });
+  const mapi = await b.newContext({ baseURL: BASE });
+  const mlogin = await mapi.request.post('/api/auth/login', { data: { loginId: 'superadmin.demo@gmail.com', password: PW } });
+  const mheaders = { 'X-CSRF-Token': (await mlogin.json()).csrfToken, Origin: BASE };
+  const mStartDoc = (await (await mapi.request.get('/api/m/site/draft')).json()).document;
+  const PNG_A = makePng(48, 32, [200, 80, 40]);
+  const PNG_B = makePng(64, 40, [40, 120, 200]);
+  const ALT = 'E2E tray of grilled chicken';
+  let mediaId = null;
+  // The refusals below (409 in use, 415 SVG) are answered on purpose; the browser logs those responses.
+  const watchMedia = (p, name) => {
+    p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/status of (409|415)/.test(m.text())) errors.push(`[${name} console.${m.type()}] ${m.text()}`); });
+    p.on('pageerror', (e) => errors.push(`[${name} pageerror] ${e.message}`));
+  };
+  try {
+    const mp = await mctx.newPage();
+    watchMedia(mp, 'media');
+    await mp.goto(`${BASE}/superadmin/`, { waitUntil: 'networkidle' });
+    await mp.fill('#cid', 'superadmin.demo@gmail.com'); await mp.fill('#cpw', PW);
+    await mp.getByRole('button', { name: 'Sign in' }).click();
+    await mp.waitForSelector('.console');
+    assert.ok((await mp.locator('.side-nav a').allInnerTexts()).includes('Media library'), 'superadmin sees Media library');
+
+    // 1. Upload a PNG from the library's toolbar.
+    await mp.goto(`${BASE}/superadmin/#/media`, { waitUntil: 'networkidle' });
+    await mp.waitForSelector('.media-lib');
+    await mp.locator('.media-toolbar input[type="file"]').setInputFiles({ name: 'e2e-tray.png', mimeType: 'image/png', buffer: PNG_A });
+    const card = mp.locator('.media-card', { hasText: 'e2e-tray' });
+    await card.waitFor({ timeout: 8000 });
+    mediaId = Number(await card.getAttribute('data-media-id'));
+    assert.ok(mediaId > 0, 'the card carries its media id');
+    assert.equal(await card.locator(`img[src="/media/${mediaId}"]`).count(), 1, 'the card shows the thumbnail');
+    assert.ok(await card.getByText('48 × 32').count(), 'the card shows the dimensions');
+    assert.ok(await card.getByText('Add alt text').count(), 'missing alt text is flagged');
+
+    // 2. Alt text through "Edit details".
+    await card.getByRole('button', { name: 'Edit details' }).click();
+    const edlg = mp.locator('dialog.dlg[open]');
+    await edlg.getByLabel('Alt text').fill(ALT);
+    await edlg.getByRole('button', { name: 'Save' }).click();
+    await mp.waitForFunction(() => !document.querySelector('dialog.dlg[open]'));
+    await card.getByText(ALT).waitFor({ timeout: 5000 });
+    assert.equal(await card.getByText('Add alt text').count(), 0, 'the flag is gone once alt text is set');
+    assert.equal(await card.locator('img').getAttribute('alt'), ALT, 'the thumbnail uses the alt text');
+
+    // 3. An SVG is refused, with the server's message beside the file name.
+    await mp.locator('.media-toolbar input[type="file"]').setInputFiles({ name: 'bad.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') });
+    const upErr = mp.locator('.media-upload-errors');
+    await upErr.getByText(/bad\.svg/).waitFor({ timeout: 5000 });
+    assert.match(await upErr.innerText(), /bad\.svg[\s\S]*Send one of: image\/png/, 'the refusal names the file and gives the reason');
+    assert.equal(await mp.locator('.media-card', { hasText: 'bad' }).count(), 0, 'nothing was added');
+    await mp.screenshot({ path: `${SHOTS}/task-20-media.png` });
+
+    // 4. The editor's picker: choose the item as the first hero collage image, save and publish.
+    await mp.goto(`${BASE}/superadmin/#/website`, { waitUntil: 'networkidle' });
+    await mp.waitForSelector('.site-editor iframe.se-frame');
+    const mf = mp.frames().find((x) => x.url().endsWith('/site/preview.html'));
+    await mf.waitForSelector('.hero .h1-a', { timeout: 10000 });
+    await mf.locator('.hero .h1-a').click();
+    await mp.waitForFunction(() => document.activeElement?.labels?.[0]?.textContent.startsWith('Heading line 1'), null, { timeout: 5000 });
+    const collage = mp.locator('fieldset', { has: mp.locator('legend', { hasText: 'Collage images' }) });
+    await collage.getByRole('button', { name: 'Choose…' }).first().click();
+    const pdlg = mp.locator('dialog.dlg[open]');
+    await pdlg.locator('.media-picker').waitFor({ timeout: 5000 });
+    const pick = pdlg.locator(`.media-card[data-media-id="${mediaId}"]`);
+    await pick.waitFor({ timeout: 5000 });
+    assert.ok(await pdlg.getByRole('tab', { name: 'Site photos' }).count(), 'the built-in photos stay pickable');
+    await mp.waitForTimeout(400); // let the dialog finish fading in
+    await mp.screenshot({ path: `${SHOTS}/task-20-picker.png` });
+    await pick.getByRole('button', { name: /^Choose/ }).click();
+    await mp.waitForFunction(() => !document.querySelector('dialog.dlg[open]'));
+    await collage.locator(`img[src="/media/${mediaId}"]`).first().waitFor({ timeout: 5000 });
+    await mf.locator(`.hero img[src="/media/${mediaId}"]`).waitFor({ timeout: 5000 });
+    await mp.getByRole('button', { name: 'Save draft' }).click();
+    await mp.waitForFunction(() => document.querySelector('.se-status')?.textContent.trim() === 'Saved', null, { timeout: 8000 });
+    await mp.getByRole('button', { name: 'Publish', exact: true }).click();
+    const pubDlg = mp.locator('dialog.dlg[open]');
+    await pubDlg.locator('.se-publish-summary').waitFor({ timeout: 8000 });
+    const anyway3 = pubDlg.getByLabel('Publish anyway');
+    if (await anyway3.count()) await anyway3.check();
+    await pubDlg.getByRole('button', { name: 'Publish now' }).click();
+    await mp.waitForSelector('text=/Published version \\d+/', { timeout: 8000 });
+    const mv = await (await b.newContext()).newPage();
+    watchMedia(mv, 'media visitor');
+    await mv.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    const pubImg = mv.locator(`.hero img[src="/media/${mediaId}"]`);
+    await pubImg.waitFor({ timeout: 8000 });
+    assert.equal(await pubImg.getAttribute('alt'), ALT, 'the public image carries the alt text');
+    assert.equal(await pubImg.evaluate((img) => img.naturalWidth), 48, 'the public page shows the uploaded file');
+
+    // 5. Delete is refused while the draft and the live site use it.
+    await mp.goto(`${BASE}/superadmin/#/media`, { waitUntil: 'networkidle' });
+    const card2 = mp.locator(`.media-card[data-media-id="${mediaId}"]`);
+    await card2.waitFor({ timeout: 8000 });
+    assert.ok(await card2.getByText('In draft').count(), 'usage badge: in draft');
+    assert.ok(await card2.getByText('Live', { exact: true }).count(), 'usage badge: live');
+    await card2.getByRole('button', { name: 'Delete' }).click();
+    const ddlg = mp.locator('dialog.dlg[open]');
+    await ddlg.getByText(/used by the draft and the live site/).waitFor({ timeout: 5000 });
+    await ddlg.getByRole('button', { name: 'Delete' }).click();
+    await mp.locator('dialog.dlg[open]').getByText(/in use/i).first().waitFor({ timeout: 5000 });
+    await mp.locator('dialog.dlg[open]').getByRole('button', { name: 'OK' }).click();
+    assert.equal((await mapi.request.get(`/media/${mediaId}`)).status(), 200, 'the item is still served');
+
+    // 6. Replace the file: same id, the served bytes and the public image change.
+    await card2.locator('input[type="file"]').setInputFiles({ name: 'e2e-tray-2.png', mimeType: 'image/png', buffer: PNG_B });
+    await card2.getByText('64 × 40').waitFor({ timeout: 8000 });
+    assert.equal(Number(await card2.getAttribute('data-media-id')), mediaId, 'the id is kept');
+    const served = await mapi.request.get(`/media/${mediaId}`);
+    assert.deepEqual(Buffer.from(await served.body()), PNG_B, 'the new bytes are served');
+    // A new visitor (empty cache: /media/:id is cacheable for 5 minutes) sees the new file at the same URL.
+    const mv2 = await (await b.newContext()).newPage();
+    watchMedia(mv2, 'media visitor 2');
+    await mv2.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await mv2.waitForFunction((id) => { const i = document.querySelector(`.hero img[src="/media/${id}"]`); return i && i.complete && i.naturalWidth === 64; }, mediaId, { timeout: 8000 });
+
+    // 7. Byte ranges (video seeking): one range answers 206 with that slice.
+    const ranged = await mapi.request.get(`/media/${mediaId}`, { headers: { Range: 'bytes=0-7' } });
+    assert.equal(ranged.status(), 206);
+    assert.equal(ranged.headers()['content-range'], `bytes 0-7/${PNG_B.length}`);
+    assert.deepEqual(Buffer.from(await ranged.body()), PNG_B.subarray(0, 8));
+    await mv.context().close();
+    await mv2.context().close();
+  } finally {
+    // Put the published site back, then remove the test item (archived: an old version used it).
+    const draft = await (await mapi.request.get('/api/m/site/draft')).json();
+    const saved = await mapi.request.put('/api/m/site/draft', { headers: mheaders, data: { document: mStartDoc, baseVersion: draft.version } });
+    if (saved.status() === 200) {
+      await mapi.request.post('/api/m/site/publish', { headers: mheaders, data: { draftVersion: (await saved.json()).version, expectedRevisionId: draft.publishedRevisionId, confirm: true } });
+    }
+    if (mediaId) await mapi.request.delete(`/api/m/media/${mediaId}`, { headers: mheaders, data: { confirm: true } });
+    await mapi.close();
+    await mctx.close();
   }
 
   // The lead image "x" may 404 if it were ever created; it was not, so there must be no errors at all.

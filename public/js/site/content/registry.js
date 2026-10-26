@@ -112,7 +112,7 @@ const defs = [
         type: 'object', label: 'Video source', required: true,
         fields: {
           kind: choice('Source', ['media', 'youtube', 'vimeo'], { required: true }),
-          media: media('MP4 file'),
+          media: media('MP4 file', { accept: 'video' }),
           id: str('Video id', 20),
         },
       },

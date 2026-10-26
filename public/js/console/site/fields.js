@@ -6,7 +6,8 @@
 //   label        visible label (defaults to spec.label)
 //   path         dotted document path of the value
 //   onChange(v)  apply a new value for `path`; may throw an Error whose message is shown inline
-//   pickMedia()  -> Promise<Media|null>, the image chooser (defaults to pickAssetMedia)
+//   pickMedia({ accept }) -> Promise<Media|null>, the media chooser (defaults to the library picker,
+//                mediaPicker.js); accept is 'video' for fields whose spec says so, else 'image'
 //   ops          optional editor (get/set/addItem/removeItem/moveItem): nested fields then set their
 //                own paths and lists use the model's list operations, so each change is one undo step
 //   linkTargets  { pages: [{ id, title }], sections: [{ id, label }] } for link fields
@@ -21,10 +22,11 @@
 import { h, clear, append as appendAll } from '../../core/dom.js';
 
 const append = (el, ...kids) => appendAll(el, kids);
-import { openDialog, confirmDialog } from '../../core/ui.js';
+import { confirmDialog } from '../../core/ui.js';
 import { SYSTEM_LINK_KEYS, RICH_BLOCKS, LIMITS } from '../../site/content/schema.js';
 import { TEXT_TOKENS } from '../../site/content/registry.js';
 import { mediaSrc } from '../../site/render/links.js';
+import { pickMedia, pickAssetMedia, ASSET_FILES } from './mediaPicker.js';
 import {
   joinPath, nearestPath, blockToEditable, editableToBlock, normalizeHex, parseIntField, counterText, linkDefault, starterValue, fieldWarning,
 } from './fieldkit.js';
@@ -36,7 +38,7 @@ const msgOf = (e) => (e && typeof e.message === 'string' && e.message) || 'This 
 
 export const TOKEN_HELP = `Tokens: ${TEXT_TOKENS.map((t) => `{${t}}`).join(', ')} (notice hours, phone, address).`;
 
-export const ASSET_FILES = Object.freeze(['logo.jpg', 'dish-inasal.jpg', 'dish-spicypork.jpg', 'dish-lengua.jpg', 'dish-teriyaki.jpg']);
+export { pickMedia, pickAssetMedia, ASSET_FILES };
 
 const LINK_KINDS = [
   ['page', 'A page of this site'],
@@ -60,26 +62,6 @@ export function focusField(root, path) {
   if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center', behavior: 'smooth' });
   if (!el.disabled) el.focus({ preventScroll: true });
   return el;
-}
-
-/** The default image chooser until the media library exists: the bundled files under /assets. */
-export function pickAssetMedia() {
-  return new Promise((resolve) => {
-    let picked = null;
-    let dialog = null;
-    const choose = (file) => { picked = { asset: `/assets/${file}` }; dialog.close(picked); };
-    dialog = openDialog({
-      title: 'Choose an image',
-      wide: true,
-      body: h('div', { class: 'site-editor' },
-        h('ul', { class: 'se-asset-grid', 'aria-label': 'Images' }, ASSET_FILES.map((file) => h('li', null,
-          h('button', { type: 'button', class: 'se-asset', onClick: () => choose(file) },
-            h('img', { src: `/assets/${file}`, alt: '', loading: 'lazy' }),
-            h('span', null, file)))))),
-      actions: [{ label: 'Cancel' }],
-      onClose: () => resolve(picked),
-    });
-  });
 }
 
 // ---------- shared pieces ----------
@@ -119,7 +101,7 @@ function childOpts(opts, label, path, onChange) {
 // ---------- entry point ----------
 
 export function fieldControl(spec, value, opts = {}) {
-  const o = { pickMedia: pickAssetMedia, ...opts, label: opts.label ?? spec.label ?? '' };
+  const o = { pickMedia, ...opts, label: opts.label ?? spec.label ?? '' };
   switch (spec.type) {
     case 'string': case 'text': return textControl(spec, value, o);
     case 'richtext': return richtextControl(spec, value, o);
@@ -285,6 +267,9 @@ function linkControl(spec, value, opts) {
 
 // ---------- media ----------
 
+/** Which kind of file a media field takes: 'video' when its spec says so, otherwise 'image'. */
+const acceptOf = (spec) => (spec && spec.accept === 'video' ? 'video' : 'image');
+
 function mediaControl(spec, value, opts) {
   const id = uid();
   let media = isPlain(value) ? { ...value } : null;
@@ -300,7 +285,7 @@ function mediaControl(spec, value, opts) {
     type: 'button', class: 'btn btn-ghost btn-sm', 'data-path': opts.path, disabled: opts.disabled,
     onClick: async () => {
       let picked;
-      try { picked = await opts.pickMedia(); } catch (e) { err.textContent = msgOf(e); return; }
+      try { picked = await opts.pickMedia({ accept: acceptOf(spec) }); } catch (e) { err.textContent = msgOf(e); return; }
       if (!picked) return;
       const next = { ...picked };
       if (media?.alt && !next.alt) next.alt = media.alt;
@@ -317,7 +302,12 @@ function mediaControl(spec, value, opts) {
   function refresh() {
     const src = mediaSrc(media);
     clear(thumb);
-    append(thumb, src ? h('img', { src, alt: '' }) : h('span', { class: 'hint' }, media ? 'Preview not available' : 'No image chosen'));
+    const video = acceptOf(spec) === 'video';
+    let shown;
+    if (src && video) shown = h('span', { class: 'hint' }, media.mediaId ? `MP4 video #${media.mediaId}` : 'MP4 video');
+    else if (src) shown = h('img', { src, alt: '' });
+    else shown = h('span', { class: 'hint' }, media ? 'Preview not available' : (video ? 'No video chosen' : 'No image chosen'));
+    append(thumb, shown);
     altInput.disabled = opts.disabled || !media;
     altInput.value = media?.alt ?? '';
     remove.disabled = opts.disabled || !media;
@@ -467,7 +457,7 @@ function listControl(spec, value, opts) {
     let item;
     if (typeof spec.make === 'function') item = spec.make();
     else if (spec.of?.type === 'media') {
-      try { item = await opts.pickMedia(); } catch (e) { err.textContent = msgOf(e); return; }
+      try { item = await opts.pickMedia({ accept: acceptOf(spec.of) }); } catch (e) { err.textContent = msgOf(e); return; }
       if (!item) return;
     } else item = starterValue(spec.of);
     const ok = attempt(() => {

@@ -23,12 +23,33 @@ export function describeError(e) {
 const listeners = new Set();
 export const onUnauthenticated = (fn) => listeners.add(fn);
 
+const PREVIEW_REFUSAL = { error: { message: 'Preview mode: nothing is saved or sent.' } };
+const queryString = (q) => new URLSearchParams(Object.entries(q || {}).filter(([, v]) => v !== undefined && v !== '' && v !== null)).toString();
+
 export async function api(method, path, body) {
-  if (readOnly && method !== 'GET') throw new ApiError(0, { error: { message: 'Preview mode: nothing is saved or sent.' } });
+  if (readOnly && method !== 'GET') throw new ApiError(0, PREVIEW_REFUSAL);
   const headers = { Accept: 'application/json' };
   if (method !== 'GET') { headers['Content-Type'] = 'application/json'; if (csrf) headers['X-CSRF-Token'] = csrf; }
+  return send(path, { method, headers, credentials: 'same-origin', body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) });
+}
+
+/**
+ * Sends a File or Blob as the raw request body (the media upload routes): Content-Type is the file's
+ * own type, plus the CSRF header. `query` becomes the query string; `method` is POST (new upload)
+ * or PUT (replace the file of an existing item, see uploadReplace).
+ */
+export async function upload(path, file, query, method = 'POST') {
+  if (readOnly) throw new ApiError(0, PREVIEW_REFUSAL);
+  const headers = { Accept: 'application/json', 'Content-Type': file.type || 'application/octet-stream' };
+  if (csrf) headers['X-CSRF-Token'] = csrf;
+  const qs = queryString(query);
+  return send(qs ? `${path}?${qs}` : path, { method, headers, credentials: 'same-origin', body: file });
+}
+export const uploadReplace = (path, file) => upload(path, file, null, 'PUT');
+
+async function send(path, init) {
   let res;
-  try { res = await fetch(path, { method, headers, credentials: 'same-origin', body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) }); }
+  try { res = await fetch(path, init); }
   catch { throw new ApiError(0, { error: { message: 'Could not reach the server.' } }); }
   let json = null;
   try { json = await res.json(); } catch { /* empty body */ }
@@ -38,7 +59,7 @@ export async function api(method, path, body) {
   }
   return json;
 }
-export const get = (p, q) => api('GET', q ? `${p}?${new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== '' && v !== null))}` : p);
+export const get = (p, q) => api('GET', q ? `${p}?${queryString(q)}` : p);
 export const post = (p, b) => api('POST', p, b);
 export const patch = (p, b) => api('PATCH', p, b);
 export const put = (p, b) => api('PUT', p, b);
