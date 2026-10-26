@@ -17,7 +17,7 @@ function describeFields(def) {
 
 function buildRoutes(s) {
   const routes = [];
-  const add = (method, path, auth, handler) => routes.push({ method, path, auth, handler });
+  const add = (method, path, auth, handler, opts) => routes.push(opts ? { method, path, auth, handler, opts } : { method, path, auth, handler });
   const meta = (ctx) => ({ role: ctx.actor.Role, capabilities: capabilitiesFor(ctx.actor.Role) });
   const withAuthCookie = (ctx, result) => { ctx.setSessionCookie(result.session.token, result.session.maxAgeSec); return result.account; };
 

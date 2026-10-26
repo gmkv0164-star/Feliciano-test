@@ -1,10 +1,10 @@
 'use strict';
 class Router {
   constructor() { this.routes = []; }
-  add(method, pattern, auth, handler) {
+  add(method, pattern, auth, handler, opts = {}) {
     const keys = [];
     const re = new RegExp('^' + pattern.replace(/\/:([A-Za-z]+)/g, (_, k) => { keys.push(k); return '/([^/]+)'; }) + '/?$');
-    this.routes.push({ method, pattern, re, keys, auth, handler });
+    this.routes.push({ method, pattern, re, keys, auth, handler, opts: opts || {} });
   }
   match(method, path) {
     let pathMatched = false;
