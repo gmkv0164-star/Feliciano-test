@@ -16,7 +16,7 @@ work on first. Section 11 is the list of things that will waste your afternoon.
 npm test
 ```
 
-Expect `# pass 241` and `# fail 0`. The whole suite runs on fakes, so a green run tells you the
+Expect `# pass 446` and `# fail 0`. The whole suite runs on fakes, so a green run tells you the
 code you were handed is intact — anything that breaks later is something you changed. If this is
 red on a fresh copy, stop and say so before touching anything else.
 
@@ -60,13 +60,18 @@ machine. If you would rather not use git at all, `rm -rf .git` and nothing else 
 **Create an empty database** in SQL Server first — call it `FelicianoTrays` — then:
 
 ```bash
-npm run migrate            # applies 001 through 006 in order; each prints "applied <file>"
+npm run migrate            # applies 001 through 007 in order; each prints "applied <file>"
 npm run seed               # the real menu: 5 categories, 29 products
 npm run seed:demo          # suppliers, ingredients, recipes, stock, purchase orders, customers
 npm run seed:team-menu     # the 15 weekly team meals and the Mon-Fri menu they sit on
 npm run create-superadmin  # prints your login ID — write it down
+npm run seed:site          # website management: the starting site as version 1 (idempotent)
 npm start                  # http://localhost:3000
 ```
+
+**Back up `storage/media` together with the database.** Uploaded images and videos live as files in
+`storage/media` (or the folder named by `MEDIA_DIR` in `.env`), not in SQL Server. The database knows
+which file belongs to which library entry, so restoring one without the other leaves broken pictures.
 
 `npm run seed:team-menu` ends by listing the weekly dishes that have no recipe yet. That list is
 expected on a fresh database — see section 6.
@@ -87,7 +92,9 @@ Then sign in at `/superadmin/` with the login ID that was printed and the passwo
 Each console shows only the screens its role may view, from one list in
 `public/js/console/modules/index.js` filtered by the permission matrix. So a screen "missing" is
 usually the matrix doing its job, not a bug. **Weekly orders** (admin and above) and **Weekly
-menu** (everyone, but only superadmin can change it) are the newest two.
+menu** (everyone, but only superadmin can change it) came before the website screens, which are
+superadmin only: **Website**, **Pages & navigation**, **Content**, **Media library**, **Appearance**,
+**SEO** and **Time Machine**.
 
 **One browser profile holds one session.** All four URLs are the same origin, so signing in as
 staff in the same browser signs you out of superadmin. To have several roles open at once, use
@@ -115,9 +122,9 @@ decision from the profit reports.
 ## 5. Things to keep in mind before you change anything
 
 **Never edit a migration that has already been applied.** `scripts/migrate.js` records each file
-in `dbo.SchemaMigrations` and never runs it again, so editing `001` or `006` does nothing to a
-database that already has them. **`001` through `006` are applied and frozen.** Schema changes go
-in a new file, and the next one is `007_whatever.sql`. If an applied migration turns out to be
+in `dbo.SchemaMigrations` and never runs it again, so editing `001` or `007` does nothing to a
+database that already has them. **`001` through `007` are applied and frozen.** Schema changes go
+in a new file, and the next one is `008_whatever.sql`. If an applied migration turns out to be
 wrong, the only way back is restoring a database backup.
 
 Every batch in one migration file runs inside **one transaction**, split on lines containing only
@@ -127,7 +134,7 @@ its own work at the end and `THROW` — `003` does exactly that.
 **Back up the database before applying a migration.** SSMS → right-click the database → Tasks →
 Back Up. That `.bak` is your only undo.
 
-**Run `npm test` after every change.** There are 241 tests and they need no database and no
+**Run `npm test` after every change.** There are 446 tests and they need no database and no
 network. They cover every route against every role, CSRF, rate limiting, the order status flow,
 lot picking, costing maths, weekly orders, and an audit that fails the build if anyone
 interpolates a new value into a SQL string. If a test breaks, that is the point of it.
@@ -193,6 +200,9 @@ check and strict CSP reject the rest.
 | Recipe versions | Requirements are calculated when stock is consumed, so an order keeps what it drew. Nothing records **which** version of a recipe an old order was costed against, which makes a months-old profit report hard to explain |
 | The weekly dishes have no recipes yet | `npm run seed:team-menu` creates the fifteen meals as products with per-head prices and puts them on the week, but it deliberately invents no recipes. Until each has one it deducts nothing from stock and costs nothing, so its margin reads as 100%. The Weekly menu screen lists the ones still missing |
 | A weekly order is one week | Submitting books one week. Repeating is a separate action on the week, which keeps the coordinator confirming a headcount before each one. The form's "subscription schedule" wording is not implemented as a standing order |
+| Replaced media files stay cached | Replacing a file in the media library keeps its address, so visitors may see the old one for up to 5 minutes (`Cache-Control: public, max-age=300`). Waiting is enough; nothing is broken |
+| Carried unsaved edits live in memory only | If a draft save is refused (for example, another tab saved first) the editor keeps your edits in the browser's memory and offers them again on the next screen. Closing or reloading the tab loses them |
+| YouTube and Vimeo videos are link cards | The strict CSP (`default-src 'self'`, no frame source) blocks third-party frames, so those videos show as a card that opens the video in a new tab. Uploaded MP4s play in the page |
 | Opening lots carry no expiry | Migration `003` created one `OPENING` lot per ingredient with `ExpiresOn` NULL, because any date it invented would have been wrong. Review expiry on the inventory screen; every lot received since carries its own |
 
 ## 7. What was closed, and where to look
@@ -210,6 +220,7 @@ check and strict CSP reject the rest.
 | The weekly order form was a Google Form | `dbo.WeeklyMenuOptions` is the week, and Chef Bryan edits it on **Weekly menu** (superadmin). The customer form is `#/weekly` on the site: it reads the live menu, totals the week on screen, and submits real orders at Pending. Reviewing them is **Weekly orders** in the console (`006`) |
 | The weekly total was promised, not shown | The form could not add up its own options, so its payment page said the total "will be confirmed by Feliciano's". Prices now come from product variants, so the coordinator sees the week's total before submitting |
 | A weekly submission went nowhere | One order per chosen day, created at Pending so the kitchen and purchasing can see it coming. Pending is not counted in Sales & profit, so a week never paid for never reaches revenue. Confirming advances each order one step; declining cancels and keeps them |
+| Website text lived in code | Superadmin → **Website** edits the live site in place; changes are a draft until published, previewed first, and every publish is a version that **Time Machine** can compare and restore. Pictures and videos come from the **Media library** (`007`, `storage/media`) |
 | Rate limiting per process | `dbo.RateLimits` is shared by every instance, counted on the database clock, falling back to in-process counting if the database is away (`005`) |
 
 ## 8. Where things live
@@ -219,22 +230,28 @@ public/            the browser side — no build step, edit and refresh
   js/site/         customer website
   js/console/      the three consoles; one module per screen
   js/core/         dom (safe element builder), api (fetch + CSRF), ui (dialogs, tables, forms)
+  js/site/content/ the website document: schema, defaults, editable-text registry, diff, warnings
+  js/site/render/  document to DOM, one file per kind of section
+  js/console/site/ the live editor (canvas, panel, fields, media picker, draft saving)
 server/
   app.js           request pipeline: headers → rate limit → route → Origin → session →
                    authorize → CSRF → body → handler
   routes/index.js  every route and the permission it requires
   core/            permissions (the role matrix), policy, validate, money, dates, resources
-  services/        business logic, plus pure calculators (costing, planners, report maths)
-  repositories/    all SQL access
+  services/        business logic, plus pure calculators (costing, planners, report maths);
+                   siteService (draft, publish, revisions) and mediaService/mediaFormat (uploads)
+  repositories/    all SQL access (siteRepo, mediaRepo, and in-memory twins for tests and preview)
   infra/           mssql wrapper, Argon2 hasher, sanitiser
 db/
   migrations/      001 schema · 002 cancellation + durable goods · 003 units + lots ·
-                   004 labour costing · 005 shared rate limits · 006 weekly team orders
+                   004 labour costing · 005 shared rate limits · 006 weekly team orders ·
+                   007 website content, revisions and media
   menuData.js      the shop's real menu, transcribed
   weeklyMenuData.js  the 15 weekly team meals, transcribed from the old Google Form
-scripts/           migrate, seed, seed-demo-data, seed-team-menu, create-superadmin, check-syntax
-tests/             241 tests — run with npm test
-e2e/               Playwright walkthroughs (npm run e2e; needs the server running)
+scripts/           migrate, seed, seed-demo-data, seed-team-menu, seed-site, create-superadmin, check-syntax
+storage/media/     uploaded website images and videos (git-ignored; back up with the database)
+tests/             446 tests — run with npm test
+e2e/               Playwright walkthroughs (npm run e2e)
 ```
 
 **Read these four files first, in this order.** They are where the design actually lives:
@@ -251,6 +268,10 @@ e2e/               Playwright walkthroughs (npm run e2e; needs the server runnin
 A fifth, if you are touching money: `server/services/reportMath.js` is pure arithmetic with no
 database, so you can reason about the profit figures without running anything.
 
+**Running the browser tests.** `npm run e2e` needs `npm run preview` running in another terminal, and a
+browser for Playwright: either its own Chromium (`npx playwright install chromium`) or Microsoft Edge
+selected through Playwright's `channel` option. It runs three suites: customer, console and site editor.
+
 ## 9. Check that it works
 
 1. Place an order on the public site, then confirm it in the admin console.
@@ -264,7 +285,11 @@ database, so you can reason about the profit figures without running anything.
 
 If step 3 deducts nothing, the products have no recipes — run `npm run seed:demo`.
 
-Then the weekly orders, which is the newest part:
+Website management: sign in as superadmin, open **Website**, change a heading, and see the status
+say there are unpublished changes. Use **Preview**, then **Publish**, and reload the public site.
+Open **Time Machine**, compare the two versions and restore the first; it becomes a draft until published.
+
+Then the weekly orders:
 
 7. Superadmin → **Weekly menu**. Each weekday should show three dishes. Change one day and save.
 8. Public site → **Weekly meals**. The day you changed should show the new dish. Fill in two days,
@@ -302,4 +327,5 @@ and delivery tracking. They are out of scope and the test suite asserts they do 
 | Changes to `server/` do nothing | Node loads modules once. Restart `npm start` |
 | `npm test` fails on a route you just added | Read the failure: the authz matrix is telling you the route's permission disagrees with the matrix, or a literal path is shadowed by `:id` |
 | A new SQL query fails the build | The interpolation allowlist in `tests/data-integrity.test.js`. Use a parameter if you can; add it to the allowlist only if it genuinely cannot be one |
+| Pictures are broken after a restore | `storage/media` was not restored with the database, or `MEDIA_DIR` points somewhere else now |
 | Login fails with a correct password | The account may be locked after repeated failures, or `MustChangePassword` is set. Check `dbo.Accounts` |

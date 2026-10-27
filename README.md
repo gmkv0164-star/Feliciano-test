@@ -12,10 +12,10 @@ A customer-facing food-ordering website plus staff, admin and superadmin console
 >
 > **Verification status.** The schema, the seeds and real Argon2 sign-in have been run against a real SQL
 > Server instance, and the system has been used end to end: orders placed, confirmed, prepared with
-> automatic stock deduction, and cancelled. Migrations `001`–`005` have been applied to a live database;
-> **`006` (weekly team orders) has not yet been applied anywhere.** Apply the outstanding ones with
+> automatic stock deduction, and cancelled. Migrations `001`–`006` have been applied to a live database, and
+> `007` (website management) is applied on the owner's database too. Apply any outstanding ones with
 > `npm run migrate`, then work through the [first-run checklist](#first-run-checklist) on your own machine
-> before trusting the SQL layer with real data. The 241 automated tests pass and need no database, no
+> before trusting the SQL layer with real data. The 446 automated tests pass and need no database, no
 > network and no `npm install`.
 
 ![Customer home](docs/screenshots/customer-home.png)
@@ -25,7 +25,7 @@ A customer-facing food-ordering website plus staff, admin and superadmin console
 1. [Quick start](#quick-start) · [First-run checklist](#first-run-checklist)
 2. [The four roles](#the-four-roles)
 3. [Login identifiers and the Gmail limitation](#login-identifiers-and-the-gmail-limitation)
-4. [Features by module](#features-by-module)
+4. [Features by module](#features-by-module) · [Website management](#website-management)
 5. [Architecture](#architecture)
 6. [Security design](#security-design)
 7. [Configuration](#configuration) · [Migrations and seeding](#migrations-and-seeding)
@@ -50,6 +50,7 @@ npm run migrate               # applies db/migrations/*.sql once each
 npm run seed                  # real menu from your menu images (idempotent)
 npm run seed:demo             # suppliers, ingredients, recipes, stock, purchase orders (idempotent)
 npm run create-superadmin     # first superadmin, from SUPERADMIN_* in .env
+npm run seed:site             # loads the starting website content as the first published version (idempotent)
 
 # 4. Run
 npm start                     # http://localhost:3000
@@ -83,7 +84,7 @@ Do these once, in order, on a **non-production** database:
    tagged to the order number. Try an order larger than stock to see the shortage refusal.
 8. Cancel an order and confirm it keeps its history — once leaving the stock consumed, once returning it.
 9. Try to demote or disable the only superadmin: the app and the database trigger must both refuse.
-10. `npm test` — 241 tests, no database needed.
+10. `npm test` — 446 tests, no database needed.
 
 ## The four roles
 
@@ -148,11 +149,45 @@ resets, and the one-time temporary password is shown once on screen (customers w
 | Sales & profit (§6) | Daily/weekly/monthly sales, food, packaging, labor, overhead, gross profit, net profit estimate, best sellers, low-margin items |
 | Customers (§7) | Customer database with company, address, notes, corporate/recurring details, order history, favourites, average order value, last order |
 | Customer website | Menu from your price sheets, tier pills, cart (synced to your account), checkout, order history, account |
+| Website management (superadmin) | Edit the live site in place, build pages from sections, keep drafts, preview before going live, publish, and go back to any earlier version (Time Machine). Media library, branding, pages and navigation, SEO, payment wording. See [Website management](#website-management) |
 
 **Deliberately not built** (per your instructions): outstanding supplier balance, supplier price comparison, delivery
 tracking (no riders, pickup times, proof of delivery, delivery fees or collection tracking). Delivery address and
 date/time remain as order fields, and *Out for Delivery* / *Delivered* remain as plain order statuses, because §1 needs them.
 Automated tests assert none of these features exists in code, schema or UI.
+
+## Website management
+
+Only the **superadmin** can change the public website. It is a set of screens in the superadmin console:
+**Website** (the live editor), **Pages & navigation**, **Content** (every editable piece of text, searchable),
+**Media library**, **Appearance**, **SEO** and **Time Machine**.
+
+**What the superadmin can do**
+
+- Click straight into the real site and edit text, images and sections where they appear.
+- Build pages from sections: add, remove, reorder, hide or duplicate them; add pages and set up the menu links.
+- Change branding (colours, fonts, logo), search settings (titles, descriptions, preview images) and the wording
+  around payment. Payment wording is presentation only: nothing is charged online.
+- Keep a **draft** that visitors never see. Changes save as the draft while you work.
+- **Preview** the draft exactly as visitors would see it, then **publish** when happy. A list of warnings (missing
+  alt text, broken links, empty pages) is shown before publishing.
+- **Time Machine:** every publish is kept as a version. Compare any two versions, or restore an old one;
+  restoring becomes a new draft, so nothing is lost and nothing goes live until you publish.
+
+**Media library.** Upload images (PNG, JPEG, WebP, GIF, up to 5 MB each) and short MP4 videos (up to 25 MB), sort them
+into folders, give them alt text, replace a file in place, and see where each one is used. A file that is still in use
+cannot be deleted. Videos from YouTube or Vimeo show as link cards, because the site's security policy blocks
+third-party frames.
+
+**Security notes**
+
+- Superadmin only, enforced on the server; staff and admin hold none of these permissions. Every change needs the CSRF token.
+- Content is plain text. There is no way to put HTML or scripts into the site: the page is built with text nodes only,
+  colours and sizes are set as CSS variables, and automated guard tests fail the build if an HTML-injection sink
+  or inline style is ever added.
+- Uploads are checked by their actual content, not by file name or the type the browser claims, and stored outside
+  `public/` in `storage/media` (or `MEDIA_DIR`). SVG is refused.
+- Draft saves, publishes and restores are written to the audit log.
 
 ## Architecture
 
@@ -161,6 +196,9 @@ public/                    static HTML/CSS/JS (served by the same Node process)
   index.html               customer site            js/site/*     (hash-routed SPA)
   staff|admin|superadmin/  console entry pages      js/console/*  (shell + one module per screen)
   js/core/                 dom (safe builder), api (fetch + CSRF), ui (dialogs, tables, forms)
+  js/site/content/         the website document: schema, defaults, registry of editable text, diff, warnings
+  js/site/render/          turns the document into DOM (theme, parts, one file per kind of section)
+  js/console/site/         the live editor: canvas, panel, field kit, media picker, draft saving, status
 server/
   app.js                   request pipeline: security headers → rate limit → route → Origin → session →
                            authorize → CSRF → body parse → handler → JSON
@@ -168,13 +206,16 @@ server/
   core/                    permissions (matrix), policy (can/assert/redact), validate, errors, money, dates, resources
   services/                business logic (orders, inventory, accounts, auth, purchasing, reports ...)
                            + pure calculators: costing, productionPlanner, purchasingPlanner, reportMath, identifier
-  repositories/            SQL access (accounts, sessions, customers, orders, recipes, audit)
+  repositories/            SQL access (accounts, sessions, customers, orders, recipes, audit, site, media)
   infra/                   mssql wrapper (typed params, transactions, error mapping), Argon2 hasher, sanitizer
+                           site: siteService (draft, publish, revisions); media: mediaService + mediaFormat (upload checks)
   container.js             composition root (the only place concrete classes are wired)
 db/migrations/001_schema.sql   normalised schema, constraints, trigger, sequences
 db/migrations/002_*.sql        Cancelled/Refunded statuses, refunds as negative payments, durable goods
+db/migrations/007_site_content.sql  website draft, published version, revisions, media assets and usage
 db/menuData.js                 menu transcribed from your images
-scripts/                       migrate, seed, seed-demo-data, create-superadmin, preview-server, check-syntax
+storage/media/                 uploaded images and videos (outside public/; ignored by git; back it up)
+scripts/                       migrate, seed, seed-demo-data, seed-site, create-superadmin, preview-server, check-syntax
 tests/  e2e/                   automated tests; optional Playwright browser tests
 ```
 
@@ -225,22 +266,23 @@ threshold, public phone and address) are editable by the superadmin under **Sett
 ## Testing
 
 ```bash
-npm test          # 241 tests, no database or network needed
+npm test          # 446 tests, no database or network needed
 npm run check     # syntax-check every JS file
 npm run preview   # in one terminal, then:
-npm i -D playwright && npx playwright install chromium && npm run e2e   # browser suites
+npm i -D playwright && npx playwright install chromium && npm run e2e   # browser suites (Playwright's Chromium, or Edge)
 ```
 
 What the tests cover: every route × every role against the permission matrix over real HTTP; CSRF, Origin, rate
 limiting, headers, traversal, error leakage; role-injection at registration; last-superadmin protection; step-up
 confirmation; session revocation; server-side pricing and tamper rejection; order status flow; costing, production,
 purchasing and report maths; identifier uniqueness and format; menu prices vs your images; absence of excluded features;
-SQL-interpolation allowlist; no secrets in code.
+SQL-interpolation allowlist; no secrets in code; website content, publish and restore rules; upload checks; and guards that fail the build if an HTML-injection sink or inline style appears in browser code.
 
 ## Verification: what was and was not tested
 
-**Run and passing in the build environment:** 241 Node tests; all JavaScript parses; two Playwright browser suites
-(customer journey incl. mobile layout; staff/admin/superadmin UI boundaries and direct-API 403 probes) against the
+**Run and passing in the build environment:** 446 Node tests; all JavaScript parses; three Playwright browser suites
+(customer journey incl. mobile layout; staff/admin/superadmin UI boundaries and direct-API 403 probes; the website
+editor, publish and Time Machine) against the
 preview server; zero console errors or CSP violations.
 
 **Since exercised on a real SQL Server (14 October 2026):** `001_schema.sql`, both seeds, real Argon2id sign-in for
@@ -253,10 +295,7 @@ preview, and the shared rate limiter.
 
 **Still unverified — check on your machine:**
 
-- `006_weekly_team_orders.sql` against a real SQL Server. **It has not been applied anywhere yet.** The
-  services above it are covered by 34 tests against fake dependencies, but the T-SQL itself is new. Back up
-  the database first, as with every migration.
-- `npm run seed:team-menu`, which has not been run against a real database either.
+- `npm run seed:team-menu` and `npm run seed:site`, if you have not run them against your database yet.
 - Transaction/locking behaviour under concurrent load; the `TR_Accounts_KeepSuperadmin` trigger.
 - Production deployment, TLS, and a reverse proxy.
 
@@ -304,4 +343,6 @@ Expect small first-run fixes (driver quirks, environment differences) — that i
 - Fonts use robust system stacks (Poppins / Libre Baskerville if installed) because web fonts cannot load under the strict CSP
   without self-hosting; drop `.woff2` files in `public/assets/fonts/` and add `@font-face` to adopt them.
 - The photo for "Sweet and Spicy Pork" appears in the hero only (it has no price on your menu).
-- Product images are chosen by path (`/assets/...`); there is no upload feature.
+- Menu product images are still chosen by path (`/assets/...`); the media library is for website content.
+- A replaced media file can look unchanged to visitors for up to 5 minutes, because browsers keep a copy.
+- Unsaved edits carried across a screen change live in the browser's memory only; closing the tab loses them.
