@@ -309,6 +309,36 @@ export function createEditor(document, { onChange, now = () => Date.now() } = {}
       });
     },
 
+    /**
+     * Deletes a content page. System pages and the homepage stay; so does a page that something else
+     * still links to (a page link to it, or an anchor to one of its sections from elsewhere), since
+     * the document would no longer be valid. The message says which.
+     */
+    removePage(id) {
+      return change(() => {
+        const i = find(doc.pages, id, 'Page');
+        const page = doc.pages[i];
+        if (page.kind === 'system') throw new Error('A system page cannot be deleted.');
+        if (doc.settings.homepageId === id) throw new Error('The homepage cannot be deleted. Choose another homepage first.');
+        const own = new Set(page.sections.map((s) => s.id));
+        const uses = [];
+        const walk = (n, where) => {
+          if (Array.isArray(n)) { n.forEach((x) => walk(x, where)); return; }
+          if (!isObj(n)) return;
+          if ((n.kind === 'page' && n.pageId === id) || (n.kind === 'anchor' && own.has(n.sectionId))) uses.push(where);
+          Object.values(n).forEach((v) => walk(v, where));
+        };
+        walk(doc.navigation, 'the navigation');
+        walk(doc.settings, 'the site settings');
+        for (const p of doc.pages) if (p !== page) walk(p, `the ${p.title} page`);
+        if (uses.length) {
+          const named = [...new Set(uses)];
+          throw new Error(`${named.join(', ').replace(/^./, (c) => c.toUpperCase())} ${named.length === 1 ? 'links' : 'link'} to this page. Remove those links first, or archive the page instead.`);
+        }
+        doc.pages.splice(i, 1);
+      });
+    },
+
     movePage(id, toIndex) {
       return change(() => {
         const i = find(doc.pages, id, 'Page');

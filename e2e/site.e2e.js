@@ -4,6 +4,7 @@
 // Part 2: the editor's preview frame draws a draft it is sent by postMessage, and nothing else.
 // Part 3: the Website editor. Part 4: the Time Machine (history, compare, preview, restore).
 // Part 5: the media library and the editor's media picker.
+// Part 6: Pages & navigation, Appearance, Content search, checkout methods and the dashboard card.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const BASE = process.env.E2E_BASE || 'http://localhost:3100';
@@ -634,6 +635,157 @@ function makePng(w, h, [r, g, bl]) {
     if (mediaId) await mapi.request.delete(`/api/m/media/${mediaId}`, { headers: mheaders, data: { confirm: true } });
     await mapi.close();
     await mctx.close();
+  }
+
+  // ---- Part 6: Pages & navigation, Appearance, Content search, checkout methods, dashboard ----
+  // Every screen edits the same draft and saves through the same PUT; the public state is put back
+  // in `finally`, so the suite can run again on the same server.
+  const sctx = await b.newContext({ viewport: { width: 1600, height: 1000 } });
+  const sapi = await b.newContext({ baseURL: BASE });
+  const slogin = await sapi.request.post('/api/auth/login', { data: { loginId: 'superadmin.demo@gmail.com', password: PW } });
+  const sheaders = { 'X-CSRF-Token': (await slogin.json()).csrfToken, Origin: BASE };
+  const sStartDoc = (await (await sapi.request.get('/api/m/site/draft')).json()).document;
+  const waitSaved = (p) => p.waitForFunction(() => document.querySelector('.se-status')?.textContent.trim() === 'Saved', null, { timeout: 8000 });
+  const publishHere = async (p) => {
+    await p.getByRole('button', { name: 'Publish', exact: true }).click();
+    const d = p.locator('dialog.dlg[open]');
+    await d.locator('.se-publish-summary').waitFor({ timeout: 8000 });
+    const anywayBox = d.getByLabel('Publish anyway');
+    if (await anywayBox.count()) await anywayBox.check();
+    await d.getByRole('button', { name: 'Publish now' }).click();
+    await p.waitForSelector('text=/Published version \\d+/', { timeout: 8000 });
+    await p.waitForFunction(() => !document.querySelector('dialog.dlg[open]'));
+  };
+  try {
+    const sp = await sctx.newPage();
+    watch(sp, 'site screens');
+    await sp.goto(`${BASE}/superadmin/`, { waitUntil: 'networkidle' });
+    await sp.fill('#cid', 'superadmin.demo@gmail.com'); await sp.fill('#cpw', PW);
+    await sp.getByRole('button', { name: 'Sign in' }).click();
+    await sp.waitForSelector('.console');
+    const sideNav = await sp.locator('.side-nav a').allInnerTexts();
+    for (const n of ['Pages & navigation', 'Content', 'Appearance', 'SEO']) assert.ok(sideNav.includes(n), `superadmin sees "${n}"`);
+
+    // 6. The dashboard has a website card with the live version.
+    await sp.goto(`${BASE}/superadmin/#/dashboard`, { waitUntil: 'networkidle' });
+    await sp.locator('.site-card').getByText('Live version').waitFor({ timeout: 8000 });
+    assert.ok(await sp.locator('.site-card a[href="#/website"]').count(), 'the card links to the editor');
+    await sp.screenshot({ path: `${SHOTS}/task-21-dashboard.png` });
+
+    // 1. Pages: add "About" (created hidden), publish it, add it to the header menu.
+    await sp.goto(`${BASE}/superadmin/#/pages`, { waitUntil: 'networkidle' });
+    await sp.waitForSelector('.sp-pages .sp-page');
+    await sp.locator('#sp-new-title').fill('About');
+    assert.equal(await sp.locator('#sp-new-slug').inputValue(), 'about', 'the address follows the title');
+    await sp.getByRole('button', { name: 'Add page' }).click();
+    const aboutRow = sp.locator('.sp-page[data-slug="about"]');
+    await aboutRow.waitFor({ timeout: 5000 });
+    assert.ok(await aboutRow.getByText('Hidden', { exact: true }).count(), 'a new page starts hidden');
+    const aboutId = await aboutRow.getAttribute('data-page-id');
+    await aboutRow.getByRole('button', { name: 'Publish About' }).click();
+    await aboutRow.getByText('Published', { exact: true }).waitFor({ timeout: 5000 });
+
+    // 2. System pages are locked: no delete or archive for "Menu"; a content page can be deleted.
+    const menuRow = sp.locator('.sp-page[data-slug="menu"]');
+    assert.ok(await menuRow.getByText('System page', { exact: true }).count(), 'Menu shows the lock badge');
+    assert.equal(await menuRow.getByRole('button', { name: /^Delete/ }).count(), 0, 'Menu has no delete');
+    assert.equal(await menuRow.getByRole('button', { name: /^Archive/ }).count(), 0, 'Menu has no archive');
+    assert.ok(await aboutRow.getByRole('button', { name: 'Delete About' }).count(), 'a content page has delete');
+
+    const navGroup = sp.locator('.sp-nav');
+    const n = await navGroup.locator('[data-path^="navigation.header."][data-path$=".label"]').count();
+    await navGroup.getByRole('button', { name: '+ Add menu item' }).click();
+    const item = `navigation.header.${n}`;
+    await sp.locator(`[data-path="${item}.label"]`).fill('About');
+    await sp.locator(`[data-path="${item}.link.kind"]`).selectOption('page');
+    await sp.locator(`[data-path="${item}.link.pageId"]`).selectOption(aboutId);
+    await sp.getByRole('button', { name: 'Save draft' }).click();
+    await waitSaved(sp);
+    await sp.screenshot({ path: `${SHOTS}/task-21-pages.png`, fullPage: true });
+    // The saved draft now differs from the live site, and the dashboard says so.
+    await sp.goto(`${BASE}/superadmin/#/dashboard`, { waitUntil: 'networkidle' });
+    await sp.locator('.site-card').getByText('Unpublished changes').waitFor({ timeout: 8000 });
+    await sp.goto(`${BASE}/superadmin/#/pages`, { waitUntil: 'networkidle' });
+    await aboutRow.waitFor({ timeout: 8000 });
+
+    // The page gets a text block in the editor (via its "Edit content" link), then everything is published.
+    await aboutRow.getByRole('link', { name: 'Edit the content of About' }).click();
+    await sp.waitForSelector('.site-editor iframe.se-frame');
+    await sp.waitForFunction((id) => document.querySelector('#se-page')?.value === id, aboutId, { timeout: 5000 });
+    await sp.locator('.se-insert[data-index="0"]').click();
+    await sp.locator('dialog.dlg[open]').getByRole('button', { name: 'Text block' }).click();
+    await sp.waitForFunction(() => !document.querySelector('dialog.dlg[open]'));
+    await sp.locator('.se-right input[data-path$=".settings.heading"]').fill('Our story');
+    await sp.locator('.se-right textarea[data-path$=".settings.body.0.children"]').fill('Family cooking since 2019.');
+    await publishHere(sp);
+    const pv6 = await (await b.newContext()).newPage();
+    watch(pv6, 'part 6 visitor');
+    await pv6.goto(`${BASE}/#/p/about`, { waitUntil: 'networkidle' });
+    await pv6.locator('#main').getByText('Our story', { exact: true }).waitFor({ timeout: 8000 });
+    assert.ok(await pv6.locator('#main').getByText('Family cooking since 2019.').count(), 'the text block is on the public page');
+    assert.ok((await pv6.locator('.main-nav a').allInnerTexts()).map((s) => s.trim()).includes('About'), 'the public nav shows About');
+
+    // 3. Appearance: a new primary colour reaches the public site's --brand-primary.
+    await sp.goto(`${BASE}/superadmin/#/appearance`, { waitUntil: 'networkidle' });
+    const primary = sp.locator('input.se-hex[data-path="theme.colors.primary"]');
+    await primary.waitFor({ timeout: 8000 });
+    await primary.fill('#1f4e79');
+    assert.equal(await sp.locator('.ap-preview').evaluate((el) => el.style.getPropertyValue('--brand-primary').trim()), '#1f4e79', 'the swatch preview follows the colour');
+    await sp.screenshot({ path: `${SHOTS}/task-21-appearance.png` });
+    await publishHere(sp);
+    await pv6.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+    await pv6.reload({ waitUntil: 'networkidle' });
+    await pv6.waitForSelector('.hero h1');
+    assert.equal(await pv6.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--brand-primary').trim()), '#1f4e79', 'the public primary colour');
+
+    // SEO: About has no description yet; writing one clears the warning and counts the characters.
+    await sp.goto(`${BASE}/superadmin/#/seo`, { waitUntil: 'networkidle' });
+    const seoRow = sp.locator(`.seo-row[data-page-id="${aboutId}"]`);
+    await seoRow.getByText(/^No description/).waitFor({ timeout: 8000 });
+    const DESC = 'How our family kitchen cooks for your table.';
+    await seoRow.locator('textarea[data-path$=".seo.description"]').fill(DESC);
+    assert.equal(await seoRow.getByText(/^No description/).count(), 0, 'the warning is gone');
+    assert.ok(await seoRow.getByText(`${DESC.length}/160`).count(), 'the description counter');
+    await sp.screenshot({ path: `${SHOTS}/site_seo.png`, fullPage: true });
+
+    // 4. Content search finds the contact heading; its Edit link focuses that input in the editor.
+    await sp.goto(`${BASE}/superadmin/#/content`, { waitUntil: 'networkidle' });
+    await sp.locator('#ct-search').fill('Find us');
+    const hit = sp.locator('.ct-results .ct-row', { hasText: 'Find us' }).filter({ hasText: 'Heading' }).first();
+    await hit.waitFor({ timeout: 5000 });
+    assert.ok(await hit.getByText('Home', { exact: true }).count(), 'the row names the page');
+    assert.ok(await hit.getByText('Contact', { exact: true }).count(), 'the row names the section');
+    await hit.getByRole('link', { name: /^Edit/ }).click();
+    await sp.waitForFunction(() => /settings\.heading$/.test(document.activeElement?.getAttribute('data-path') || ''), null, { timeout: 8000 });
+    assert.equal(await sp.evaluate(() => document.activeElement.value), 'Find us', 'the contact heading input is focused');
+    assert.ok(sp.url().includes('#/website?page='), 'the link opened the editor');
+
+    // 5. Site settings → Checkout: turn Bank Transfer off and publish; the public checkout drops it.
+    await sp.locator('.se-left').getByRole('button', { name: 'Site settings' }).click();
+    await sp.locator('.se-right').getByRole('tab', { name: 'Checkout' }).click();
+    await sp.locator('.se-right').getByLabel('Offer Bank Transfer').uncheck();
+    await publishHere(sp);
+    await pv6.goto(`${BASE}/#/menu/1`, { waitUntil: 'networkidle' });
+    await pv6.reload({ waitUntil: 'networkidle' }); // a hash change keeps the document loaded before the publish
+    await pv6.locator('article.product').first().getByRole('button', { name: 'Add to cart' }).click();
+    await pv6.waitForSelector('.toast');
+    await pv6.goto(`${BASE}/#/login`, { waitUntil: 'networkidle' });
+    await pv6.fill('#li', 'customer.demo@gmail.com'); await pv6.fill('#lp', PW);
+    await pv6.getByRole('button', { name: 'Sign in' }).click();
+    await pv6.waitForSelector('h1:has-text("Your orders")');
+    await pv6.goto(`${BASE}/#/checkout`, { waitUntil: 'networkidle' });
+    await pv6.waitForSelector('h1:has-text("Checkout")');
+    const left = (await pv6.locator('form select option:not([value=""])').allInnerTexts()).map((m) => m.trim());
+    assert.deepEqual(left, ['Cash on Delivery', 'GCash', 'Cash'], 'Bank Transfer is gone from checkout');
+    await pv6.context().close();
+  } finally {
+    const draft = await (await sapi.request.get('/api/m/site/draft')).json();
+    const saved = await sapi.request.put('/api/m/site/draft', { headers: sheaders, data: { document: sStartDoc, baseVersion: draft.version } });
+    if (saved.status() === 200) {
+      await sapi.request.post('/api/m/site/publish', { headers: sheaders, data: { draftVersion: (await saved.json()).version, expectedRevisionId: draft.publishedRevisionId, confirm: true } });
+    }
+    await sapi.close();
+    await sctx.close();
   }
 
   // The lead image "x" may 404 if it were ever created; it was not, so there must be no errors at all.

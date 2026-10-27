@@ -310,3 +310,32 @@ test('the sections-per-page limit is refused', async () => {
   assert.throws(() => ed.duplicateSection(id, ed.page(id).sections[0].id), /at most 40/);
   assert.equal(ed.page(id).sections.length, 40);
 });
+
+test('removePage deletes a content page as one undo step and keeps the document valid', async () => {
+  const { ed } = await make();
+  const id = ed.addPage({ title: 'About', slug: 'about' });
+  const before = clone(ed.doc);
+  ed.removePage(id);
+  assert.equal(ed.page(id), undefined, 'the page is gone');
+  await assertValid(ed.doc, 'valid after delete');
+  ed.undo();
+  assert.deepEqual(ed.doc, before, 'undo brings it back');
+});
+
+test('removePage refuses system pages, the homepage and pages something links to', async () => {
+  const { ed } = await make();
+  const menu = ed.doc.pages.find((p) => p.systemKey === 'menu');
+  assert.throws(() => ed.removePage(menu.id), /system page cannot be deleted/);
+  const id = ed.addPage({ title: 'About', slug: 'about' });
+  ed.setPageStatus(id, 'published');
+  ed.set('settings.homepageId', id);
+  assert.throws(() => ed.removePage(id), /homepage cannot be deleted/);
+  ed.set('settings.homepageId', ed.doc.pages[0].id);
+  ed.addItem('navigation.header', { id: 'nvabout1', label: 'About', link: { kind: 'page', pageId: id } });
+  const snapshot = clone(ed.doc);
+  assert.throws(() => ed.removePage(id), /^Error: The navigation links to this page/);
+  assert.deepEqual(ed.doc, snapshot, 'a refused delete changes nothing');
+  ed.removeItem('navigation.header', ed.doc.navigation.header.length - 1);
+  ed.removePage(id);
+  assert.equal(ed.page(id), undefined);
+});

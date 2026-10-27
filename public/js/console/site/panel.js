@@ -7,7 +7,7 @@ import { h, clear, append as appendAll } from '../../core/dom.js';
 
 const append = (el, ...kids) => appendAll(el, kids);
 import {
-  SECTION_TYPES, STYLE_FIELDS, SYSTEM_PAGES, PAYMENT_METHODS, SLUG_RE, RESERVED_SLUGS, LIMITS, ID_RE, newId, settingsSpec,
+  SECTION_TYPES, STYLE_FIELDS, SYSTEM_PAGES, PAYMENT_METHODS, SLUG_RE, RESERVED_SLUGS, LIMITS, ID_RE, COPY_KEYS, newId, settingsSpec,
 } from '../../site/content/index.js';
 import { fieldControl, focusField, pickAssetMedia, pickMedia as libraryPicker } from './fields.js';
 import { guardedEditor, STALE_SECTION, STALE_PAGE } from './fieldkit.js';
@@ -205,7 +205,31 @@ const FONT_LABELS = { display: 'Display serif (Libre Baskerville)', ui: 'Interfa
 const FONTS = ['display', 'ui', 'serif', 'sans'];
 const COLOR_LABELS = { primary: 'Primary', primaryDark: 'Primary, dark', accent: 'Accent', background: 'Page background', surface: 'Card surface', text: 'Text', muted: 'Muted text' };
 
-export function sitePanel(editor, { pickMedia = libraryPicker, tab = 'site', focusPath } = {}) {
+const COPY_PAGES = { menu: 'Menu page', cart: 'Cart', account: 'Account page', login: 'Sign-in page', register: 'Create-account page', checkout: 'Checkout page', orders: 'Your orders', order: 'One order', weekly: 'Weekly meals' };
+
+/** The system-page wording, grouped by page. An empty box, or the default text, means the default is used. */
+function wordingGroups(editor) {
+  const byPage = new Map();
+  for (const [key, def] of Object.entries(COPY_KEYS)) {
+    if (!byPage.has(def.page)) byPage.set(def.page, []);
+    byPage.get(def.page).push([key, def]);
+  }
+  return [note('The words on the built-in pages. Leave a box as it is to keep the original wording.'),
+    ...[...byPage].map(([pg, rows]) => group(COPY_PAGES[pg] || pg, rows.map(([key, def]) => {
+      const path = `copy.${key}`;
+      const own = editor.get(path);
+      return fieldControl(text(def.label, 1000), typeof own === 'string' && own !== '' ? own : def.default, {
+        label: def.label, path, tokens: true,
+        onChange: (v) => editor.set(path, v === '' || v === def.default ? undefined : v),
+      });
+    })))];
+}
+
+/**
+ * Site settings. `only` limits it to some tabs (the Appearance and Pages & navigation screens show
+ * one or two of them full width); with a single tab there is no tab bar. `title` replaces the heading.
+ */
+export function sitePanel(editor, { pickMedia = libraryPicker, tab = 'site', focusPath, only, title = 'Site settings' } = {}) {
   const docNow = () => editor.doc;
   const ctl = (spec, path, more = {}) => fieldControl(spec, editor.get(path), {
     pickMedia, ops: editor, linkTargets: linkTargets(editor.doc, null), label: spec.label, path, onChange: (v) => editor.set(path, v), ...more,
@@ -265,8 +289,9 @@ export function sitePanel(editor, { pickMedia = libraryPicker, tab = 'site', foc
         ctl(choice('Button shape', ['pill', 'rounded', 'square']), 'theme.buttonShape'),
         ctl(choice('Density', ['compact', 'normal', 'airy']), 'theme.density')),
     ]],
+    wording: ['Wording', () => wordingGroups(editor)],
   };
-  const keys = Object.keys(tabs);
+  const keys = Object.keys(tabs).filter((k) => !Array.isArray(only) || only.includes(k));
   const pathTab = (p) => {
     if (!p) return null;
     if (p.startsWith('settings.announcement')) return 'announcement';
@@ -274,19 +299,21 @@ export function sitePanel(editor, { pickMedia = libraryPicker, tab = 'site', foc
     if (p.startsWith('navigation.')) return 'navigation';
     if (p.startsWith('checkout')) return 'checkout';
     if (p.startsWith('theme')) return 'theme';
+    if (p.startsWith('copy.')) return 'wording';
     return null;
   };
 
-  const { el } = panelRoot('Site settings', 'site');
+  const { el } = panelRoot(title, 'site');
   const bar = h('div', { class: 'tabs tabs-inline se-tabs', role: 'tablist', 'aria-label': 'Site settings' });
-  const panel = h('div', { class: 'tab-panel se-tab-panel', role: 'tabpanel', tabindex: '-1' });
+  const tabbed = keys.length > 1;
+  const panel = h('div', { class: 'tab-panel se-tab-panel', role: tabbed ? 'tabpanel' : null, tabindex: '-1' });
   const btns = {};
   const show = (key, focusTab = false) => {
     for (const k of keys) {
       btns[k].setAttribute('aria-selected', String(k === key));
       btns[k].tabIndex = k === key ? 0 : -1;
     }
-    panel.setAttribute('aria-labelledby', btns[key].id);
+    if (tabbed) panel.setAttribute('aria-labelledby', btns[key].id);
     clear(panel);
     append(panel, tabs[key][1]());
     if (focusTab) btns[key].focus();
@@ -304,8 +331,9 @@ export function sitePanel(editor, { pickMedia = libraryPicker, tab = 'site', foc
   }
   panel.id = uid();
   for (const k of keys) btns[k].setAttribute('aria-controls', panel.id);
-  append(el, bar, panel);
-  show(pathTab(focusPath) || (keys.includes(tab) ? tab : 'site'));
+  append(el, tabbed ? bar : null, panel);
+  const want = pathTab(focusPath);
+  show(keys.includes(want) ? want : keys.includes(tab) ? tab : keys[0]);
   focusWhenMounted(el, focusPath);
   return el;
 }

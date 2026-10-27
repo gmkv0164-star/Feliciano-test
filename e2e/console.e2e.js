@@ -7,9 +7,9 @@ const SHOTS = process.env.E2E_SHOTS || '/tmp/shots';
 const PW = 'demo-password-123';
 
 const NAV = {
-  staff: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Categories'], lacks: ['Suppliers', 'Customers', 'Accounts & roles', 'Sales & profit', 'Recipes & costing', 'Purchasing', 'Settings', 'Audit log', 'Expenses', 'Ingredients', 'Website', 'Time Machine', 'Media library'] },
-  admin: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Ingredients', 'Recipes & costing', 'Purchasing', 'Suppliers', 'Customers', 'Expenses', 'Sales & profit'], lacks: ['Accounts & roles', 'Settings', 'Audit log', 'Website', 'Time Machine', 'Media library'] },
-  superadmin: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Ingredients', 'Recipes & costing', 'Purchasing', 'Suppliers', 'Customers', 'Expenses', 'Sales & profit', 'Accounts & roles', 'Settings', 'Audit log', 'Website', 'Time Machine', 'Media library'], lacks: [] },
+  staff: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Categories'], lacks: ['Suppliers', 'Customers', 'Accounts & roles', 'Sales & profit', 'Recipes & costing', 'Purchasing', 'Settings', 'Audit log', 'Expenses', 'Ingredients', 'Website', 'Pages & navigation', 'Content', 'Appearance', 'SEO', 'Time Machine', 'Media library'] },
+  admin: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Ingredients', 'Recipes & costing', 'Purchasing', 'Suppliers', 'Customers', 'Expenses', 'Sales & profit'], lacks: ['Accounts & roles', 'Settings', 'Audit log', 'Website', 'Pages & navigation', 'Content', 'Appearance', 'SEO', 'Time Machine', 'Media library'] },
+  superadmin: { has: ['Dashboard', 'Orders', 'Production', 'Inventory', 'Products', 'Ingredients', 'Recipes & costing', 'Purchasing', 'Suppliers', 'Customers', 'Expenses', 'Sales & profit', 'Accounts & roles', 'Settings', 'Audit log', 'Website', 'Pages & navigation', 'Content', 'Appearance', 'SEO', 'Time Machine', 'Media library'], lacks: [] },
 };
 
 (async () => {

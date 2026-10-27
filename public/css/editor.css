@@ -173,3 +173,80 @@
 @media (max-width: 1100px) {
   .tm-body { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- Site screens: Pages & navigation, Content, Appearance, SEO (modules/siteScreens.js) ---------- */
+.console-main:has(> .site-editor.se-screen) { max-width: none; }
+.site-editor.se-screen { display: grid; gap: .9rem; min-width: 0; }
+.site-editor.se-screen .ss-body { display: grid; gap: 1rem; min-width: 0; }
+.site-editor.se-screen .se-panel { border: 1px solid var(--line); border-radius: var(--radius-sm); }
+
+/* Pages & navigation */
+.site-editor .sp-layout { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(340px, 1fr); gap: 1rem; align-items: start; }
+.site-editor .sp-list { padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper); min-width: 0; }
+.site-editor .sp-pages { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .5rem; }
+.site-editor .sp-page { display: grid; gap: .35rem; padding: .6rem .75rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--white); }
+.site-editor .sp-page-selected { border-color: var(--green-700); box-shadow: 0 0 0 2px var(--green-200); }
+.site-editor .sp-page-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; }
+.site-editor .sp-page-title { padding: 0; border: 0; background: none; font: inherit; font-weight: 700; color: var(--ink); cursor: pointer; text-align: left; }
+.site-editor .sp-page-title:hover { color: var(--green-700); text-decoration: underline; }
+.site-editor .sp-address { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .82rem; color: var(--gray-500); }
+.site-editor .sp-badges,
+.site-editor .sp-tools { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
+.site-editor .sp-lock::before { content: "\1F512"; margin-right: .3em; font-size: .8em; }
+.site-editor .sp-add { padding-top: .9rem; border-top: 1px solid var(--line-soft); }
+.site-editor .sp-add-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: .6rem; align-items: end; }
+.site-editor .sp-add-fields .se-field { margin-bottom: 0; }
+.site-editor .sp-add .hint { margin-top: .4rem; }
+
+/* Content */
+.site-editor .ct-toolbar { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+.site-editor .ct-toolbar .search { flex: 1 1 22rem; }
+.site-editor .ct-count { margin: 0; }
+.site-editor .ct-text { max-width: 46ch; overflow-wrap: anywhere; }
+.site-editor .ct-edit { text-align: right; white-space: nowrap; }
+
+/* Appearance: the panel and a small preview painted from the theme's custom properties */
+.site-editor .ap-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 420px); gap: 1rem; align-items: start; }
+.site-editor .ap-side { position: sticky; top: 4.5rem; padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper); }
+.site-editor .ap-preview { border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; background: var(--brand-background, #fdf4e3); color: var(--brand-text, #1f2a21); font-family: var(--brand-font-ui, inherit); }
+.site-editor .ap-bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; padding: .7rem .9rem; background: var(--brand-primary-dark, #2b4130); color: #fff; font-size: .85rem; }
+.site-editor .ap-name { font-family: var(--brand-font-display, inherit); }
+.site-editor .ap-nav { opacity: .85; }
+.site-editor .ap-page { padding: 1rem; background: var(--brand-primary, #3f5b40); }
+.site-editor .ap-card { padding: 1rem; border-radius: var(--radius-sm); background: var(--brand-surface, #fffcf6); }
+.site-editor .ap-heading { font-family: var(--brand-font-display, inherit); font-size: 1.35rem; font-weight: 700; color: var(--brand-primary-dark, #2b4130); }
+.site-editor .ap-text { margin: .4rem 0 .2rem; }
+.site-editor .ap-muted { margin: 0 0 .8rem; color: var(--brand-muted, #67716a); font-size: .85rem; }
+.site-editor .ap-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
+.site-editor .ap-btn { display: inline-block; padding: .4rem .9rem; border-radius: 999px; font-weight: 600; font-size: .85rem; }
+.site-editor .ap-btn-primary { background: var(--brand-primary, #3f5b40); color: #fff; }
+.site-editor .ap-btn-accent { background: var(--brand-accent, #f5a01a); color: var(--brand-accent-ink, #7a4a00); }
+.site-editor .ap-swatches { list-style: none; margin: 0; padding: .75rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: .4rem; background: #fff; color: var(--ink); font-size: .78rem; }
+.site-editor .ap-swatch { display: flex; align-items: center; gap: .4rem; }
+.site-editor .ap-chip { flex: none; width: 1.4rem; height: 1.4rem; border-radius: 50%; border: 1px solid rgb(0 0 0 / .15); }
+.site-editor .ap-swatch-primary .ap-chip { background: var(--brand-primary, #3f5b40); }
+.site-editor .ap-swatch-primaryDark .ap-chip { background: var(--brand-primary-dark, #2b4130); }
+.site-editor .ap-swatch-accent .ap-chip { background: var(--brand-accent, #f5a01a); }
+.site-editor .ap-swatch-background .ap-chip { background: var(--brand-background, #fdf4e3); }
+.site-editor .ap-swatch-surface .ap-chip { background: var(--brand-surface, #fffcf6); }
+.site-editor .ap-swatch-text .ap-chip { background: var(--brand-text, #1f2a21); }
+.site-editor .ap-swatch-muted .ap-chip { background: var(--brand-muted, #67716a); }
+
+/* SEO */
+.site-editor .seo-tbl td,
+.site-editor .seo-tbl th { vertical-align: top; }
+.site-editor .seo-tbl .se-field { margin-bottom: 0; min-width: 14rem; }
+.site-editor .seo-page { font-weight: 700; }
+.site-editor .seo-warnings { margin: 0; padding-left: 1rem; font-size: .85rem; min-width: 12rem; }
+.site-editor .seo-warn { color: var(--amber-ink); }
+.site-editor .seo-info { color: var(--gray-700); }
+.site-editor .seo-ok { color: var(--green-900); list-style: none; margin-left: -1rem; }
+
+@media (max-width: 1100px) {
+  .site-editor .sp-layout,
+  .site-editor .ap-layout { grid-template-columns: minmax(0, 1fr); }
+  .site-editor .ap-side { position: static; }
+}
+@media (max-width: 640px) {
+  .site-editor .sp-add-fields { grid-template-columns: minmax(0, 1fr); }
+}
