@@ -271,8 +271,10 @@ A fifth, if you are touching money: `server/services/reportMath.js` is pure arit
 database, so you can reason about the profit figures without running anything.
 
 **Running the browser tests.** `npm run e2e` needs `npm run preview` running in another terminal, and a
-browser for Playwright: either its own Chromium (`npx playwright install chromium`) or Microsoft Edge
-selected through Playwright's `channel` option. It runs three suites: customer, console and site editor.
+browser for Playwright: install its Chromium once with `npx playwright install chromium`. (The suites
+call `chromium.launch()` with no channel; to use an installed Microsoft Edge instead you would have to
+change those calls to `chromium.launch({ channel: 'msedge' })`.) It runs three suites: customer, console
+and site editor, and each prints `… E2E PASSED` at the end.
 
 ## 9. Check that it works
 
