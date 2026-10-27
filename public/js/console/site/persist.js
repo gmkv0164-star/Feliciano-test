@@ -69,6 +69,7 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
   let publishing = false; // the publish dialog is open: autosave waits, so the reviewed version cannot move
   let forcePending = false; // "Keep my version" chosen: the next save sends the document even when it is not dirty
   let disposed = false; // the screen has left the page: nothing is scheduled any more
+  let conflictInfo = null; // { details, dialog } of the conflict shown last, so leaving can carry it on
 
   const unsaved = () => editor.dirty || forcePending;
   const currentStatus = () => (conflict ? 'conflict' : saving ? 'saving' : unsaved() ? 'dirty' : 'saved');
@@ -141,13 +142,14 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
   /** `source` is what the server refused: a 'save' or a 'discard'. */
   function conflictDialog(details = {}, source = 'save') {
     setStatus('conflict');
+    conflictInfo = { details, dialog: null };
     const when = details?.updatedAt ? ` on ${fmtDateTime(details.updatedAt)}` : '';
     const newer = `Someone saved a newer draft${when} (version ${details?.version ?? '?'}), perhaps in another tab.`;
     const intro = source === 'discard' ? `Nothing was discarded. ${newer}` : `${newer} Your changes here were not saved.`;
     const advice = source === 'discard'
       ? 'Load the newer draft to look at it before you discard anything, or keep the version shown in this tab and save it over the newer one after you have seen what differs.'
       : 'Load the newer draft to continue from it, or keep your version and save it over the newer one after you have seen what differs.';
-    io.openDialog({
+    conflictInfo.dialog = io.openDialog({
       title: 'The draft was changed elsewhere',
       body: [h('p', null, intro), h('p', null, advice)],
       actions: [
@@ -300,7 +302,12 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
     disposed = true;
     live.delete(api);
     clearTimeout(autoTimer);
-    if (unsaved() && !conflict && canEdit) save();
+    if (!canEdit) return;
+    if (conflict && (unsaved() || editor.dirty)) {
+      // Left with a conflict still open (or taken over and not yet answered): the next screen asks again.
+      carried = { document: JSON.parse(JSON.stringify(editor.doc)), baseVersion: version, conflict: true, details: conflictInfo?.details || null };
+      conflictInfo?.dialog?.close?.();
+    } else if (unsaved() && !conflict) save();
   }
 
   /**

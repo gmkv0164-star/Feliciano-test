@@ -153,3 +153,39 @@ test('a leave-save that failed otherwise comes back unsaved, on its old base', a
   assert.equal(createPersistence(createEditor(defaultSite()), { io }).resumeCarried(), false, 'nothing left to carry');
   leaveAll();
 });
+
+test('a conflict still unanswered when its screen is left is carried on again', async () => {
+  const { createPersistence, leaveAll, settled, carriedSave } = await loadP();
+  const { createEditor } = await loadM();
+  const { defaultSite } = await loadC();
+  const { ApiError } = await loadA();
+  const io = fakeIo(defaultSite(), 9);
+  const ed = createEditor(defaultSite());
+  createPersistence(ed, { version: 2, io });
+  ed.set('settings.tagline', 'Still mine');
+  leaveAll();
+  io.puts[0].reject(new ApiError(409, { error: { code: 'DRAFT_CONFLICT', message: 'x', details: { version: 9 } } }));
+  await settled();
+
+  // Screen B takes it over, shows the dialog, and is left before anyone answers it.
+  let closed = 0;
+  io.openDialog = (o) => { io.dialogs.push(o); return { close() { closed += 1; }, el: { querySelector: () => null } }; };
+  const p2 = createPersistence(createEditor(defaultSite()), { version: 9, io });
+  p2.resumeCarried();
+  assert.equal(carriedSave(), null);
+  const putsBefore = io.puts.length;
+  leaveAll();
+  await settled();
+  assert.equal(io.puts.length, putsBefore, 'nothing is sent over the newer draft');
+  assert.equal(closed, 1, 'the unanswered dialog is closed with its screen');
+  assert.equal(carriedSave().document.settings.tagline, 'Still mine', 'carried on again');
+  assert.equal(carriedSave().baseVersion, 2, 'on its old base');
+  assert.deepEqual(carriedSave().details, { version: 9 });
+
+  // Screen C asks again.
+  const p3 = createPersistence(createEditor(defaultSite()), { version: 9, io });
+  assert.equal(p3.resumeCarried(), true);
+  assert.equal(p3.state, 'conflict');
+  assert.equal(io.dialogs.at(-1).title, 'The draft was changed elsewhere');
+  p3.leave(); // the last test in this file: carrying it once more is fine
+});
