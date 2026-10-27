@@ -27,6 +27,12 @@ export function documentWarnings(doc) {
   if (!isPlain(doc)) return out;
   const pages = Array.isArray(doc.pages) ? doc.pages : [];
   const notLive = new Map(pages.filter((p) => isPlain(p) && p.status !== 'published').map((p) => [p.id, p]));
+  // Sections visitors never see: hidden ones, and every section of a page that is not published.
+  const unseen = new Set();
+  for (const p of pages) {
+    if (!isPlain(p) || !Array.isArray(p.sections)) continue;
+    for (const s of p.sections) if (isPlain(s) && (s.hidden === true || p.status !== 'published')) unseen.add(s.id);
+  }
 
   const colors = doc.theme && doc.theme.colors;
   if (isPlain(colors) && HEX.test(colors.text)) {
@@ -37,7 +43,7 @@ export function documentWarnings(doc) {
     }
   }
 
-  // Pictures without a description, and links to pages that are not published.
+  // Pictures without a description, and links to pages that are not published or to hidden sections.
   const walk = (v, path, key, parent) => {
     if (Array.isArray(v)) { v.forEach((x, i) => walk(x, sub(path, i), key, parent)); return; }
     if (!isPlain(v)) return;
@@ -49,6 +55,9 @@ export function documentWarnings(doc) {
     }
     if (v.kind === 'page' && typeof v.pageId === 'string' && notLive.has(v.pageId)) {
       warn(path, `This links to "${notLive.get(v.pageId).title}", which is not published.`);
+    }
+    if (v.kind === 'anchor' && typeof v.sectionId === 'string' && unseen.has(v.sectionId)) {
+      warn(path, 'This links to a hidden section, so the live site shows it as plain text (or leaves the menu item out).');
     }
     for (const [k, x] of Object.entries(v)) walk(x, sub(path, k), k, v);
   };

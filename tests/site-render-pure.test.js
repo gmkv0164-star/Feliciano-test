@@ -213,3 +213,18 @@ test('safePath rejects protocol-relative and escaping paths', async () => {
   assert.equal(safePath('/a b'), false);
   assert.equal(safePath(3), false);
 });
+
+test('a button whose link the live site removed is left out; rich text keeps its words without a link', async () => {
+  const made = [];
+  const el = (tag) => { const e = { tag, children: [], attrs: {}, listeners: {}, set className(v) { this.attrs.class = v; }, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener(k, f) { this.listeners[k] = f; }, append(...k) { this.children.push(...k); } }; made.push(e); return e; };
+  globalThis.document = { createElement: el, createTextNode: (t) => ({ text: t }) };
+  globalThis.Node = Object;
+  const parts = await import('../public/js/site/render/parts.js');
+  const ctx = { doc: { pages: [] }, env: { mode: 'live' }, section: { id: 'x', type: 'cta', style: {} } };
+  assert.equal(parts.buttonEl(ctx, { label: 'About us', link: null, style: 'primary' }, 'settings.buttons.0'), null);
+  const kept = parts.buttonEl(ctx, { label: 'Menu', link: { kind: 'system', key: 'menu' }, style: 'primary' }, 'settings.buttons.1');
+  assert.equal(kept.tag, 'a');
+  const body = parts.richEl(ctx, [{ type: 'p', children: [{ text: 'Read ' }, { text: 'about us', link: null }] }], 'settings.body');
+  assert.ok(!made.some((e) => e.tag === 'a' && e !== kept), 'no link drawn for the removed one');
+  assert.ok(JSON.stringify(body, (k, v) => (k === 'listeners' ? undefined : v)).includes('about us'));
+});

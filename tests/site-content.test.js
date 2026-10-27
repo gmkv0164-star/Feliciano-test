@@ -113,6 +113,23 @@ test('contrast warning fires for #777777 on #888888 and not for defaults', async
   assert.match(w[0].message, /background/);
 });
 
+test('documentWarnings: a link to a hidden section, or a section on an unpublished page, is flagged', async () => {
+  const C = await load();
+  const doc = C.defaultSite();
+  const h = home(doc);
+  const sid = h.sections[4].id;
+  h.sections[4].hidden = true;
+  doc.settings.announcement = { enabled: true, text: 'Steps', link: { kind: 'anchor', sectionId: sid }, tone: 'info' };
+  doc.navigation.header.push({ id: 'nvstep01', label: 'Steps', link: { kind: 'anchor', sectionId: sid } });
+  const w = C.documentWarnings(doc);
+  const hit = (path) => w.find((x) => x.path === path);
+  assert.ok(hit('settings.announcement.link'), JSON.stringify(w));
+  assert.match(hit('settings.announcement.link').message, /hidden section/);
+  assert.ok(hit(`navigation.header.${doc.navigation.header.length - 1}.link`));
+  h.sections[4].hidden = false;
+  assert.equal(C.documentWarnings(doc).filter((x) => /hidden section/.test(x.message)).length, 0, 'a visible section is fine');
+});
+
 test('documentWarnings: alt text, empty heading, hidden page link, empty items, hidden homepage', async () => {
   const C = await load();
   const doc = C.defaultSite();

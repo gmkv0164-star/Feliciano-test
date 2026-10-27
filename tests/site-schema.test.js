@@ -83,6 +83,14 @@ test('list enforces maxItems and validates each item with indexed paths', async 
   assert.ok(run(S, { type: 'list', of: { type: 'int' } }, Array(S.LIMITS.listItems + 1).fill(1)).errors.p);
 });
 
+test('a mediaId above the INT range is refused, so it never reaches SQL Server', async () => {
+  const S = await load();
+  const spec = { type: 'media' };
+  assert.deepEqual(run(S, spec, { mediaId: 2147483647 }).errors, {});
+  assert.ok(run(S, spec, { mediaId: 2147483648 }).errors['p.mediaId']);
+  assert.ok(run(S, spec, { mediaId: Number.MAX_SAFE_INTEGER }).errors['p.mediaId']);
+});
+
 test('media accepts mediaId or /assets path, rejects others', async () => {
   const S = await load();
   const spec = { type: 'media' };

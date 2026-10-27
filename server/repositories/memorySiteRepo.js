@@ -7,7 +7,7 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const { conflict } = require('../core/errors');
 
 const clone = (v) => (v === undefined ? undefined : structuredClone(v));
-const validIds = (list) => [...new Set((list || []).filter((n) => Number.isInteger(n) && n > 0))];
+const validIds = (list) => [...new Set((list || []).filter((n) => Number.isInteger(n) && n > 0 && n <= 2147483647))];
 
 function assertJson(json, table) {
   try { JSON.parse(json); } catch { throw conflict(`${table}.DocumentJson must be valid JSON.`); }

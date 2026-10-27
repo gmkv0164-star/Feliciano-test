@@ -26,7 +26,9 @@ const USAGE_LOCKED = `SELECT u.MediaId,
         WHERE u.MediaId IN (SELECT CAST(value AS INT) FROM OPENJSON(@ids))
         GROUP BY u.MediaId`;
 
-const ids = (list) => JSON.stringify([...new Set((list || []).filter((n) => Number.isInteger(n) && n > 0))]);
+/** Media ids as a JSON array for OPENJSON; only values that fit an INT, so the CAST can never overflow. */
+const MAX_INT = 2147483647;
+const ids = (list) => JSON.stringify([...new Set((list || []).filter((n) => Number.isInteger(n) && n > 0 && n <= MAX_INT))]);
 
 const siteRepo = {
   async getDraft(exec, { lock = false } = {}) {

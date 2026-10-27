@@ -14,7 +14,7 @@ const CART_ITEM = { variantId: { type: 'int', required: true, min: 1 }, quantity
 
 /** Everything a signed-in customer may do with their own data. All lookups are scoped to the caller's account. */
 class CustomerPortalService {
-  constructor({ db, customers, orderService, team, site }) { Object.assign(this, { db, customers, orderService, team, site }); }
+  constructor({ db, customers, orderService, team, site, logger = console }) { Object.assign(this, { db, customers, orderService, team, site, logger }); }
 
   async requireCustomer(actor) {
     const c = await this.customers.findByAccountId(null, actor.AccountId);
@@ -43,7 +43,15 @@ class CustomerPortalService {
   async assertMethodOffered(input) {
     const method = input && typeof input === 'object' ? input.paymentMethod : undefined;
     if (!this.site || typeof method !== 'string') return;
-    const { document } = await this.site.publicSite();
+    let document;
+    try {
+      ({ document } = await this.site.publicSite());
+    } catch (e) {
+      // Without the published site the offered methods are unknown, so the order is refused (500);
+      // this line tells that apart from an ordinary failure in the logs.
+      this.logger.error('[checkout] site content unavailable:', e && e.message);
+      throw e;
+    }
     const entry = ((document.checkout && document.checkout.methods) || []).find((m) => m.method === method);
     if (!entry || entry.enabled === false) throw validation({ paymentMethod: 'This payment method is not offered right now.' });
   }

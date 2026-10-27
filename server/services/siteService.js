@@ -154,7 +154,8 @@ class SiteService {
     const live = new Set((await this.repo.mediaStatus(this.db, refs)).filter((m) => !m.ArchivedAt).map((m) => m.MediaId));
 
     // Hidden content never reaches visitors: unpublished pages and hidden sections go, and so do
-    // navigation entries that would point at them.
+    // navigation entries that would point at them. Any other link to them (buttons, cards, rich text,
+    // the announcement) becomes null, which the renderer draws as plain text (a button is left out).
     const pages = (doc.pages || []).filter((page) => page.status === 'published')
       .map((page) => ({ ...page, sections: (page.sections || []).filter((s) => s.hidden !== true) }));
     const livePages = new Set(pages.map((page) => page.id));
@@ -164,7 +165,8 @@ class SiteService {
     const pruneItems = (items) => (Array.isArray(items) ? items : [])
       .filter((item) => isPlain(item) && reachable(item.link))
       .map((item) => (Array.isArray(item.children) ? { ...item, children: pruneItems(item.children) } : item));
-    doc.pages = pages;
+    doc.pages = pages.map((page) => ({ ...page, sections: page.sections.map((s) => unlinkUnreachable(s, reachable)) }));
+    if (isPlain(doc.settings)) doc.settings = unlinkUnreachable(doc.settings, reachable);
     if (isPlain(doc.navigation)) {
       doc.navigation.header = pruneItems(doc.navigation.header);
       if (isPlain(doc.navigation.footer) && Array.isArray(doc.navigation.footer.columns)) {
@@ -316,6 +318,18 @@ class SiteService {
     const rev = await this.repo.getRevision(this.db, pointer);
     return JSON.parse(rev.DocumentJson);
   }
+}
+
+/** A copy of `value` where every `link` that `reachable` refuses is null. */
+function unlinkUnreachable(value, reachable) {
+  const walk = (v) => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!isPlain(v)) return v;
+    const out = {};
+    for (const [k, x] of Object.entries(v)) out[k] = k === 'link' && isPlain(x) && !reachable(x) ? null : walk(x);
+    return out;
+  };
+  return walk(value);
 }
 
 function resolveMedia(value, live) {

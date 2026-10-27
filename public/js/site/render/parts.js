@@ -40,9 +40,14 @@ export function linkEl(ctx, link, props, ...children) {
 }
 
 const BUTTON_CLASS = { primary: 'btn-primary', accent: 'btn-accent' };
-/** A document button. `dark` picks the outline variant for dark backgrounds, as today's hero does. */
+/**
+ * A document button. `dark` picks the outline variant for dark backgrounds, as today's hero does.
+ * On the live site a button whose link was removed (it pointed at an unpublished page or a hidden
+ * section) is left out: a button that goes nowhere is no use. The editor preview still draws it.
+ */
 export function buttonEl(ctx, button, path, { large = false, dark = false } = {}) {
   if (!button || !has(button.label)) return null;
+  if (!button.link && ctx.env.mode !== 'preview') return null;
   const variant = BUTTON_CLASS[button.style] || (button.style === 'outline' ? (dark ? 'btn-outline-light' : 'btn-ghost') : 'btn-primary');
   return linkEl(ctx, button.link, { class: `btn ${variant}${large ? ' btn-lg' : ''}`, ...ed(ctx, `${path}.label`) }, tx(ctx.env, button.label));
 }

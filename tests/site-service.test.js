@@ -319,3 +319,66 @@ test('admin manual order with the same method still works', async () => {
   await svc.placeManual({ AccountId: 1, Role: 'admin' }, { deliveryAt: new Date(Date.now() + 3 * 86400000).toISOString(), deliveryAddress: '12 President St, Novaliches', customerId: 5, paymentMethod: 'GCash', items: [{ variantId: 1, quantity: 1 }] });
   assert.equal(inserted[0].paymentMethod, 'GCash');
 });
+
+test('the SQL repository never binds a media id above the INT range (CAST would overflow)', async () => {
+  const { siteRepo } = require('../server/repositories/siteRepo');
+  const seen = [];
+  const exec = { query: async (_sql, params) => { seen.push(JSON.parse(params.ids.v)); return []; } };
+  await siteRepo.mediaStatus(exec, [5, 2147483647, 2147483648, 9007199254740991]);
+  await siteRepo.mediaUsage(exec, [2147483648, 7]);
+  assert.deepEqual(seen, [[5, 2147483647], [7]]);
+  const memory = createMemorySiteRepo();
+  memory.seedMedia([{ MediaId: 2147483647, ArchivedAt: null }]);
+  assert.equal((await memory.mediaStatus(null, [2147483647, 2147483648])).length, 1);
+});
+
+test('checkout logs a distinct error when the site content cannot be read, then refuses the order', async () => {
+  const logged = [];
+  const logger = { error: (...a) => logged.push(a.join(' ')) };
+  const site = { publicSite: async () => { throw new Error('database unreachable'); } };
+  const placed = [];
+  const orderService = { placeOnline: async (a, c, input) => { placed.push(input); return { OrderId: 1 }; } };
+  const portal = new CustomerPortalService({ db: {}, customers: { findByAccountId: async () => ({ CustomerId: 5 }) }, orderService, team: {}, site, logger });
+  await assert.rejects(portal.placeOrder({ AccountId: 9 }, { paymentMethod: 'Cash', items: [] }, 'ip'), /database unreachable/);
+  assert.equal(placed.length, 0);
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /^\[checkout\] site content unavailable/);
+  assert.match(logged[0], /database unreachable/);
+});
+
+test('publicSite turns links to unpublished pages and hidden sections into plain text, everywhere', async () => {
+  const w = world();
+  await w.site.ensureInitialized();
+  const { defaultSite, validateDocument, SECTION_TYPES } = await loadContent();
+  const doc = defaultSite();
+  const seo = { title: '', description: '', image: null, noindex: false };
+  const toHidden = { kind: 'page', pageId: 'pgabout1' };
+  const toHiddenSection = { kind: 'anchor', sectionId: 'sechide1' };
+  const toTeam = { kind: 'page', pageId: 'pgteam01' };
+  doc.pages.push({ id: 'pgabout1', slug: 'about', title: 'About', kind: 'content', status: 'hidden', seo, sections: [] });
+  doc.pages.push({
+    id: 'pgteam01', slug: 'team', title: 'Team', kind: 'content', status: 'published', seo,
+    sections: [
+      { id: 'secctaa1', type: 'cta', hidden: false, style: {}, settings: { ...SECTION_TYPES.cta.defaults(), buttons: [
+        { label: 'About', link: toHidden, style: 'primary' }, { label: 'Team', link: toTeam, style: 'outline' }] } },
+      { id: 'sechide1', type: 'richText', hidden: true, style: {}, settings: { heading: 'Hidden', body: [] } },
+      { id: 'secrich2', type: 'richText', hidden: false, style: {}, settings: { heading: '', body: [{ type: 'p', children: [
+        { text: 'See ' }, { text: 'about', link: toHidden }, { text: ' or ' }, { text: 'below', link: toHiddenSection }, { text: ' or ' }, { text: 'the team', link: toTeam }] }] } },
+    ],
+  });
+  doc.settings.announcement = { enabled: true, text: 'Read about us', link: toHidden, tone: 'info' };
+  const checked = validateDocument(doc);
+  assert.equal(checked.ok, true, JSON.stringify(checked.errors));
+  await publishDirect(w, checked.value);
+
+  const pub = (await w.site.publicSite()).document;
+  const team = pub.pages.find((p) => p.id === 'pgteam01');
+  assert.deepEqual(team.sections.map((s) => s.id), ['secctaa1', 'secrich2']);
+  assert.deepEqual(team.sections[0].settings.buttons.map((b) => b.link), [null, toTeam]);
+  assert.deepEqual(team.sections[1].settings.body[0].children.map((r) => r.link ?? null), [null, null, null, null, null, toTeam]);
+  assert.equal(team.sections[1].settings.body[0].children[1].text, 'about', 'the words stay');
+  assert.equal(pub.settings.announcement.link, null);
+  assert.equal(pub.settings.announcement.text, 'Read about us');
+  assert.ok(!JSON.stringify(pub).includes('pgabout1'), 'nothing points at the unpublished page');
+  assert.ok(!JSON.stringify(pub).includes('sechide1'), 'nothing points at the hidden section');
+});
