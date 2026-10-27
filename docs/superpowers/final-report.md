@@ -1,7 +1,7 @@
 # Superadmin website management: final report
 
 - **Branch:** `feature/site-management`. It holds 45 commits on top of `main` (782f954): 108 files changed, about 13,800 lines added and 280 removed.
-- **Status:** Tasks 1 to 22 of the plan are built, reviewed and verified. **Task 23**, a re-test against SQL Server on a separate test copy of the database, is waiting for the owner's permission.
+- **Status:** all 23 plan tasks are built, reviewed and verified, including the real SQL Server check on a test copy.
 
 ## 1. What the project was before
 
@@ -67,9 +67,17 @@ The owner applied 007 to the real database on 26 October 2026, and website versi
   - media upload, picking, replace, delete and un-archive;
   - Pages, Content, Appearance, SEO and checkout methods.
 - **Reviews:** an independent review checked every task before the next started, then a final review covered the whole branch. All Critical and Important findings were fixed and re-checked.
-- **Not verified:**
-  - The newer database code (media library queries, locked usage check, concurrency) has run only against the in-memory test database, not real SQL Server. Task 23 covers this once permitted.
-  - The browser suites ran on Microsoft Edge because Playwright's own Chromium isn't installed on this PC.
+- **Real SQL Server (Task 23, 27 October 2026):** run on a throwaway copy, `FelicianoTrays_SiteTest`, which was deleted afterwards. The owner's `FelicianoTrays` was never queried. Every check passed, 0 failed:
+  - migrations 001–007, the seed scripts, and "site: revision 1 live";
+  - the schema and triggers;
+  - 20 site API checks, including conflicts, publish, compare and restore;
+  - 33 media checks, including upload, ranges, replace, in-use delete, archive and un-archive, and the SVG refusal;
+  - 8 checks that revisions and the audit log can't be changed;
+  - 18 checks on the OUTPUT and OPENJSON database paths;
+  - concurrency: simultaneous publishes give one winner and no duplicate versions; the delete-versus-save race never returns a server error; first-time setup creates exactly one revision 1 even across 5 processes;
+  - 2,000-character summaries.
+- **Not verified:** the browser suites ran on Microsoft Edge, because Playwright's own Chromium isn't installed on this PC.
+- **Pre-existing bug found (not part of this work):** the optional shared SQL rate limiter (`server/http/sqlRateLimiter.js`, from the handover, migration 005) fails with SQL error 10714 on every request. Its MERGE has two `WHEN MATCHED` clauses. It quietly falls back to per-process counting, so nothing breaks, but `RATE_LIMIT_STORE=sql` never actually takes effect.
 
 ## 7. Dependencies
 
@@ -91,7 +99,7 @@ The owner applied 007 to the real database on 26 October 2026, and website versi
 - **Insert buttons:** "Insert here" buttons are in the section list only, not on the preview itself.
 - **Media URLs:** `/media/<id>` is public by number, so a draft-only image could be guessed.
 - **Other:** a few minor polish items are recorded but not blocking, such as the wording of one warning and some extra test coverage.
-- **Next:** run Task 23 on a test copy of the database, then merge.
+- **Next:** fix the pre-existing shared rate-limiter MERGE (section 6) if you plan to run more than one server instance.
 
 ## 10. Decisions made during the build
 
