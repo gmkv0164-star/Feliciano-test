@@ -92,7 +92,8 @@ test('SQL injection audit: every ${} inside a SQL string is on the reviewed allo
 test('no secrets are hard-coded and .env.example only holds placeholders', () => {
   const env = read(path.join(root, '.env.example'));
   assert.ok(!/^\s*\.env\s*$/m.test(env));
-  for (const line of env.split('\n').filter((l) => /(PASSWORD|SECRET|USER)=/.test(l))) assert.match(line, /=<[^>]+>$|=$/, line);
+  // Split on CRLF too: with core.autocrlf=true a Windows checkout writes .env.example with \r\n.
+  for (const line of env.split(/\r?\n/).filter((l) => /(PASSWORD|SECRET|USER)=/.test(l))) assert.match(line, /=<[^>]+>$|=$/, line);
   for (const f of walk(path.join(root, 'server'), ['.js'])) assert.ok(!/(password|secret|token|apikey)\s*[:=]\s*['"][^'"\s]{8,}['"]/i.test(read(f)), f);
 });
 
