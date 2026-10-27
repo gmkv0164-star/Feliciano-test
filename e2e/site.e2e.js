@@ -606,8 +606,16 @@ function makePng(w, h, [r, g, bl]) {
     await mp.locator('dialog.dlg[open]').getByRole('button', { name: 'OK' }).click();
     assert.equal((await mapi.request.get(`/media/${mediaId}`)).status(), 200, 'the item is still served');
 
-    // 6. Replace the file: same id, the served bytes and the public image change.
+    // 6. Replace the file: asked first (where it is used, cannot be undone); cancelling changes
+    // nothing. Then same id, the served bytes and the public image change.
     await card2.locator('input[type="file"]').setInputFiles({ name: 'e2e-tray-2.png', mimeType: 'image/png', buffer: PNG_B });
+    const rdlg2 = mp.locator('dialog.dlg[open]');
+    await rdlg2.getByText(/used on the live site and in your draft — replacing the file changes them immediately and cannot be undone/).waitFor({ timeout: 5000 });
+    await rdlg2.getByRole('button', { name: 'Cancel' }).click();
+    await mp.waitForFunction(() => !document.querySelector('dialog.dlg[open]'));
+    assert.deepEqual(Buffer.from(await (await mapi.request.get(`/media/${mediaId}`)).body()), PNG_A, 'cancelled: the old file is still served');
+    await card2.locator('input[type="file"]').setInputFiles({ name: 'e2e-tray-2.png', mimeType: 'image/png', buffer: PNG_B });
+    await mp.locator('dialog.dlg[open]').getByRole('button', { name: 'Replace file' }).click();
     await card2.getByText('64 × 40').waitFor({ timeout: 8000 });
     assert.equal(Number(await card2.getAttribute('data-media-id')), mediaId, 'the id is kept');
     const served = await mapi.request.get(`/media/${mediaId}`);
@@ -625,6 +633,28 @@ function makePng(w, h, [r, g, bl]) {
     assert.deepEqual(Buffer.from(await ranged.body()), PNG_B.subarray(0, 8));
     await mv.context().close();
     await mv2.context().close();
+
+    // 8. Archive and un-archive: once the live site stops using it, Delete archives it (old versions
+    // still do); the library opened at #/media?archived=1 shows it with an Un-archive button.
+    {
+      const draft = await (await mapi.request.get('/api/m/site/draft')).json();
+      const saved = await mapi.request.put('/api/m/site/draft', { headers: mheaders, data: { document: mStartDoc, baseVersion: draft.version } });
+      assert.equal(saved.status(), 200);
+      const pub = await mapi.request.post('/api/m/site/publish', { headers: mheaders, data: { draftVersion: (await saved.json()).version, expectedRevisionId: draft.publishedRevisionId, confirm: true } });
+      assert.equal(pub.status(), 200);
+      const del = await mapi.request.delete(`/api/m/media/${mediaId}`, { headers: mheaders, data: { confirm: true } });
+      assert.deepEqual(await del.json(), { archived: true });
+    }
+    await mp.goto(`${BASE}/superadmin/#/media?archived=1`, { waitUntil: 'networkidle' });
+    await mp.reload({ waitUntil: 'networkidle' });
+    assert.equal(await mp.locator('#media-archived').isChecked(), true, 'the link opens with archived items shown');
+    const card3 = mp.locator(`.media-card[data-media-id="${mediaId}"]`);
+    await card3.waitFor({ timeout: 8000 });
+    assert.ok(await card3.getByText('Archived', { exact: true }).count(), 'shown as archived');
+    await card3.getByRole('button', { name: 'Un-archive' }).click();
+    await mp.waitForSelector('text=/is back in the library/', { timeout: 8000 });
+    await mp.locator(`.media-card[data-media-id="${mediaId}"]`).getByRole('button', { name: 'Replace file' }).waitFor({ timeout: 8000 });
+    assert.equal(await mp.locator(`.media-card[data-media-id="${mediaId}"]`).getByText('Archived', { exact: true }).count(), 0, 'no longer archived');
   } finally {
     // Put the published site back, then remove the test item (archived: an old version used it).
     const draft = await (await mapi.request.get('/api/m/site/draft')).json();

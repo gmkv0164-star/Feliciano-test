@@ -46,6 +46,22 @@ export function mediaThumb(row) {
 }
 
 /** Where an item is used, as badges: In draft / Live / In N old versions / Archived. */
+/**
+ * The warning shown before a file is replaced: where the item is used, and that the change is
+ * immediate (same id, so every page shows the new file at once) and cannot be undone here.
+ */
+export function replaceWarning(usage) {
+  const u = usage || {};
+  const earlier = Math.max(0, (u.revisions || 0) - (u.live ? 1 : 0));
+  const places = [];
+  if (u.live) places.push('on the live site');
+  if (u.draft) places.push('in your draft');
+  if (earlier) places.push(`in ${earlier} earlier version${earlier === 1 ? '' : 's'}`);
+  if (!places.length) return 'This item is not used anywhere yet. The current file is replaced by the new one, and this cannot be undone.';
+  const where = places.length === 1 ? places[0] : `${places.slice(0, -1).join(', ')} and ${places.at(-1)}`;
+  return `This item is used ${where} — replacing the file changes ${places.length === 1 && !earlier ? 'it' : 'them'} immediately and cannot be undone.`;
+}
+
 export function usageBadges(row) {
   const u = row.usage || {};
   const out = [];

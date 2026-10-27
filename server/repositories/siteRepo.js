@@ -123,7 +123,7 @@ const siteRepo = {
   async mediaStatus(exec, mediaIds) {
     if (!mediaIds || !mediaIds.length) return [];
     return exec.query(
-      `SELECT m.MediaId, m.ArchivedAt FROM dbo.MediaAssets m
+      `SELECT m.MediaId, m.ArchivedAt, m.DisplayName FROM dbo.MediaAssets m
         WHERE m.MediaId IN (SELECT CAST(value AS INT) FROM OPENJSON(@ids)) ORDER BY m.MediaId`,
       { ids: p.text(ids(mediaIds)) },
     );

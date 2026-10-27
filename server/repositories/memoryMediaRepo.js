@@ -62,6 +62,11 @@ function createMemoryMediaRepo() {
       if (row && !row.ArchivedAt) { row.ArchivedAt = new Date(); row.UpdatedAt = row.ArchivedAt; }
     },
 
+    async unarchive(_exec, id) {
+      const row = state.rows.get(id);
+      if (row && row.ArchivedAt) { row.ArchivedAt = null; row.UpdatedAt = new Date(); }
+    },
+
     async remove(_exec, id) { state.rows.delete(id); },
 
     // ---- memory-only helpers (not part of the SQL interface) ----

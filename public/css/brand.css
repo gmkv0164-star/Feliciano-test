@@ -116,3 +116,4 @@ dialog.drawer[open] { animation: drawer-in .28s var(--ease); }
   .field-inline { grid-template-columns: 1fr; } .dl { grid-template-columns: 1fr; gap: 0; } .dl dd { margin-bottom: .6rem; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; } .spin { animation: none; border-top-color: var(--green-200); border-right-color: var(--green-700); } }
+.toast .toast-link { color: inherit; font-weight: 600; text-decoration: underline; }

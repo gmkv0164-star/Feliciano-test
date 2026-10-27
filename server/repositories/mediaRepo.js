@@ -83,6 +83,10 @@ const mediaRepo = {
     await exec.query('UPDATE dbo.MediaAssets SET ArchivedAt = SYSUTCDATETIME(), UpdatedAt = SYSUTCDATETIME() WHERE MediaId = @id AND ArchivedAt IS NULL', { id: p.int(id) });
   },
 
+  async unarchive(exec, id) {
+    await exec.query('UPDATE dbo.MediaAssets SET ArchivedAt = NULL, UpdatedAt = SYSUTCDATETIME() WHERE MediaId = @id AND ArchivedAt IS NOT NULL', { id: p.int(id) });
+  },
+
   /** Deletes the row. A usage row still pointing at it makes the foreign key refuse (409). */
   async remove(exec, id) {
     await exec.query('DELETE FROM dbo.MediaAssets WHERE MediaId = @id', { id: p.int(id) });

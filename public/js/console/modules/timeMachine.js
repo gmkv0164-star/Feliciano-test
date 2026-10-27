@@ -181,10 +181,14 @@ async function detailView(id, { canRestore }) {
     try {
       const draft = await get('/api/m/site/draft');
       const r = await post(`${API}/${meta.RevisionId}/restore`, { baseVersion: draft.version, confirm: true });
-      const archived = Array.isArray(r.archivedMedia) ? r.archivedMedia.length : 0;
-      toast(archived
-        ? `Version ${n} is now the draft. ${archived} media ${archived === 1 ? 'item in it is' : 'items in it are'} archived — replace ${archived === 1 ? 'it' : 'them'} before you publish.`
-        : `Version ${n} is now the draft`);
+      const names = Array.isArray(r.archivedNames) ? r.archivedNames : [];
+      if (names.length) {
+        // Publishing refuses archived media: name it and offer the library, where it can be un-archived.
+        toast([
+          `Version ${n} is now the draft. Archived media in it: ${names.map((x) => `"${x}"`).join(', ')}. Un-archive ${names.length === 1 ? 'it' : 'them'} or choose other media before you publish. `,
+          h('a', { href: '#/media?archived=1', class: 'toast-link' }, 'Open the media library'),
+        ], 'error');
+      } else toast(`Version ${n} is now the draft`);
       location.hash = '#/website';
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && e.code === 'DRAFT_CONFLICT') conflictDialog();

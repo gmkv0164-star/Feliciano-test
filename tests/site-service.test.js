@@ -209,7 +209,7 @@ test('memory repo models the version check and revision numbering', async () => 
   const d = await repo.getDraft(null, { lock: true });
   assert.deepEqual([d.Version, d.BaseRevisionId, d.RestoredFromRevisionId, d.DocumentJson], [2, r2.RevisionId, r1.RevisionId, '{"a":1}']);
   repo.seedMedia([{ MediaId: 3, ArchivedAt: null }]);
-  assert.deepEqual(await repo.mediaStatus(null, [3, 4]), [{ MediaId: 3, ArchivedAt: null }]);
+  assert.deepEqual(await repo.mediaStatus(null, [3, 4]), [{ MediaId: 3, ArchivedAt: null, DisplayName: null }]);
   assert.deepEqual(await repo.mediaStatus(null, []), []);
   await repo.replaceUsage(null, 'revision', r2.RevisionId, [3, 4, 3]);
   assert.deepEqual(repo.usage('revision', r2.RevisionId), [3]);

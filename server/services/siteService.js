@@ -10,6 +10,8 @@ const MEDIA_KEYS = new Set(['mediaId', 'asset', 'alt']);
 /** A Media value: { mediaId } or { asset }, optionally with alt, and nothing else. */
 const isMedia = (v) => isPlain(v) && (Number.isInteger(v.mediaId) || typeof v.asset === 'string') && Object.keys(v).every((k) => MEDIA_KEYS.has(k));
 const DROPPED = Symbol('dropped media');
+/** A media row's display name, or its id when it has none. */
+const mediaName = (m) => (typeof m.DisplayName === 'string' && m.DisplayName ? m.DisplayName : `#${m.MediaId}`);
 
 function requireVersion(value, key) {
   if (!Number.isInteger(value) || value < 1) throw validation({ [key]: 'Must be a whole number.' });
@@ -124,12 +126,16 @@ class SiteService {
     });
   }
 
-  /** Errors block publishing; warnings are advice. */
+  /**
+   * Errors block publishing; warnings are advice. Media that publish would refuse (missing or
+   * archived) is listed here too, by name, so the publish dialog shows it before anything is sent.
+   */
   async validateDraft() {
     const c = await this.content();
     const { document } = await this.getDraft();
     const result = c.validateDocument(document, { paymentMethods: this.paymentMethods });
-    return { errors: result.errors, warnings: c.documentWarnings(document) };
+    const media = await this._mediaProblems(this.db, c.collectMediaRefs(document));
+    return { errors: { ...result.errors, ...media.details }, warnings: c.documentWarnings(document) };
   }
 
   /** siteDiff(published, draft). */
@@ -212,15 +218,8 @@ class SiteService {
       const doc = result.value;
       // 5. Every referenced media id exists and is not archived.
       const refs = c.collectMediaRefs(doc);
-      const status = new Map((await this.repo.mediaStatus(t, refs)).map((m) => [m.MediaId, m]));
-      const missing = refs.filter((id) => !status.has(id));
-      const archived = refs.filter((id) => status.has(id) && status.get(id).ArchivedAt);
-      if (missing.length || archived.length) {
-        const details = {};
-        if (missing.length) details['media.missing'] = `These media items no longer exist: ${missing.join(', ')}.`;
-        if (archived.length) details['media.archived'] = `These media items are archived: ${archived.join(', ')}.`;
-        throw validation(details);
-      }
+      const media = await this._mediaProblems(t, refs);
+      if (Object.keys(media.details).length) throw validation(media.details);
       // 6. Insert the revision.
       const published = await this.repo.getRevision(t, pointer);
       const changes = c.diffSummary(c.siteDiff(JSON.parse(published.DocumentJson), doc));
@@ -290,10 +289,10 @@ class SiteService {
       const pointer = await this.repo.getPointer(t, { lock: true });
       const doc = JSON.parse(rev.DocumentJson);
       const refs = c.collectMediaRefs(doc);
-      const status = new Map((await this.repo.mediaStatus(t, refs)).map((m) => [m.MediaId, m]));
-      const missing = refs.filter((m) => !status.has(m));
-      if (missing.length) throw validation({ 'media.missing': `These media items no longer exist: ${missing.join(', ')}.` });
-      const archivedMedia = refs.filter((m) => status.get(m).ArchivedAt);
+      const media = await this._mediaProblems(t, refs);
+      if (media.missing.length) throw validation({ 'media.missing': media.details['media.missing'] });
+      const archivedMedia = media.archived.map((m) => m.MediaId);
+      const archivedNames = media.archived.map(mediaName);
       const changed = await this.repo.updateDraft(t, { json: rev.DocumentJson, baseVersion, baseRevisionId: pointer, restoredFrom: rev.RevisionId, actorId: actor.AccountId });
       if (changed === 0) throw draftConflict(await this.repo.getDraft(t, {}));
       await this.repo.replaceUsage(t, 'draft', null, refs);
@@ -302,8 +301,22 @@ class SiteService {
         actor, action: 'site.restore', entityType: 'site', entityId: rev.RevisionId,
         summary: { version, versionNo: rev.VersionNo, publishedRevisionId: pointer, archivedMedia }, ip,
       });
-      return { version, archivedMedia };
+      return { version, archivedMedia, archivedNames };
     });
+  }
+
+  /**
+   * Which referenced media publish would refuse: ids that no longer exist and rows that are
+   * archived, with the validation details that name them ('media.missing', 'media.archived').
+   */
+  async _mediaProblems(exec, refs) {
+    const status = new Map((await this.repo.mediaStatus(exec, refs)).map((m) => [m.MediaId, m]));
+    const missing = refs.filter((id) => !status.has(id));
+    const archived = refs.filter((id) => status.has(id) && status.get(id).ArchivedAt).map((id) => status.get(id));
+    const details = {};
+    if (missing.length) details['media.missing'] = `These media items no longer exist: ${missing.map((id) => `#${id}`).join(', ')}. Choose other media for them.`;
+    if (archived.length) details['media.archived'] = `These media items are archived: ${archived.map((m) => `"${mediaName(m)}" (#${m.MediaId})`).join(', ')}. Un-archive them in the media library or choose other media.`;
+    return { missing, archived, details };
   }
 
   async _revision(exec, id) {

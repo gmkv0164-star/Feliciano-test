@@ -1,15 +1,17 @@
 // Media library (superadmin): the images and MP4 videos the website uses. A grid of cards with the
 // thumbnail, name, type, size, dimensions, alt text, folder and where each item is used. Upload,
 // edit details (name, alt text, folder, tags), replace the file in place (same id, so every page
-// that uses it shows the new file) and delete under the server's rules: refused while the draft or
-// the live site uses the item, archived when only old published versions use it, deleted otherwise.
+// that uses it shows the new file at once; asked first, because it cannot be undone) and delete under
+// the server's rules: refused while the draft or the live site uses the item, archived when only old
+// published versions use it, deleted otherwise. Archived items can be un-archived (so a restored
+// version that uses them can be published). #/media?archived=1 opens with archived items shown.
 
 import { h, mount, debounce } from '../../core/dom.js';
 import { get, patch, del, uploadReplace, ApiError, describeError } from '../../core/api.js';
 import { openDialog, confirmDialog, toast, toastError, spinner, empty, errorBox, pager } from '../../core/ui.js';
 import {
   MEDIA_API, ACCEPT, ACCEPT_ALL, familyOf, typeLabel, formatBytes, dimensions, mediaThumb, usageBadges,
-  uploadFiles, showUploadErrors, fileButton, uploadMessage,
+  uploadFiles, showUploadErrors, fileButton, uploadMessage, replaceWarning,
 } from '../site/mediaPicker.js';
 
 const PAGE_SIZE = 24;
@@ -35,7 +37,8 @@ function info(title, ...paragraphs) {
 }
 
 function libraryView(perm) {
-  const state = { q: '', folder: '', type: '', archived: false, page: 1 };
+  const fromLink = new URLSearchParams(location.hash.split('?')[1] || '').get('archived') === '1';
+  const state = { q: '', folder: '', type: '', archived: fromLink, page: 1 };
   const folders = new Set();
 
   const search = h('input', { type: 'search', class: 'search', placeholder: 'Search name, alt text or tags', 'aria-label': 'Search media' });
@@ -43,7 +46,7 @@ function libraryView(perm) {
   const folderSel = h('select', { 'aria-label': 'Folder', onChange: () => { state.folder = folderSel.value; state.page = 1; load(); } });
   const typeSel = h('select', { 'aria-label': 'Type', onChange: () => { state.type = typeSel.value; state.page = 1; load(); } },
     h('option', { value: '' }, 'All types'), h('option', { value: 'image' }, 'Images'), h('option', { value: 'video' }, 'Videos'));
-  const archivedBox = h('input', { type: 'checkbox', id: 'media-archived', onChange: () => { state.archived = archivedBox.checked; state.page = 1; load(); } });
+  const archivedBox = h('input', { type: 'checkbox', id: 'media-archived', checked: state.archived, onChange: () => { state.archived = archivedBox.checked; state.page = 1; load(); } });
   const status = h('span', { class: 'muted', role: 'status' });
   const errors = h('div', { class: 'media-upload-errors', role: 'alert' });
   const up = fileButton({
@@ -93,6 +96,12 @@ function libraryView(perm) {
     const replace = fileButton({
       label: 'Replace file', accept: ACCEPT[family], disabled: !perm.canUpdate || !!row.ArchivedAt,
       onFiles: async ([file]) => {
+        const ok = await confirmDialog({
+          title: `Replace the file of ${row.DisplayName}?`, message: replaceWarning(row.usage),
+          confirmLabel: 'Replace file', danger: true,
+          extra: h('p', { class: 'muted' }, `New file: ${file.name}. The item keeps its name, alt text and id.`),
+        });
+        if (!ok) return;
         replace.button.disabled = true;
         try {
           const next = await uploadReplace(`${MEDIA_API}/${row.MediaId}/file`, file);
@@ -117,8 +126,18 @@ function libraryView(perm) {
         h('div', { class: 'media-badges' }, usageBadges(row))),
       h('div', { class: 'media-actions' },
         h('button', { type: 'button', class: 'btn btn-ghost btn-sm', disabled: !perm.canUpdate, onClick: () => editDetails(row) }, 'Edit details'),
-        replace.el,
+        row.ArchivedAt
+          ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm', disabled: !perm.canUpdate, onClick: (e) => unarchive(row, e.currentTarget) }, 'Un-archive')
+          : replace.el,
         h('button', { type: 'button', class: 'btn btn-ghost btn-sm btn-danger-text', disabled: !perm.canDelete, onClick: () => remove(row) }, 'Delete')));
+  }
+
+  async function unarchive(row, button) {
+    button.disabled = true;
+    try { await patch(`${MEDIA_API}/${row.MediaId}`, { Archived: false }); }
+    catch (e) { button.disabled = false; toastError(e); return; }
+    toast(`${row.DisplayName} is back in the library and can be published again.`);
+    load();
   }
 
   function editDetails(row) {

@@ -186,7 +186,7 @@ test('restore copies the revision into the draft, never changes revisions, next 
 
   const d = await w.site.getDraft();
   const r = await w.site.restore(actor, rev1, { baseVersion: d.version, confirm: true }, '10.0.0.3');
-  assert.deepEqual(r, { version: d.version + 1, archivedMedia: [] });
+  assert.deepEqual(r, { version: d.version + 1, archivedMedia: [], archivedNames: [] });
   assert.deepEqual(w.base.snapshot().revisions, before, 'revisions untouched');
   assert.equal(await w.base.getPointer(null, {}), p2.revisionId, 'restore does not publish');
   const restored = await w.site.getDraft();

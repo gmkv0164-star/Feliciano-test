@@ -201,3 +201,17 @@ test('pickedMedia keeps the alt text only when the same file is picked again', a
   assert.deepEqual(pickedMedia(undefined, { asset: '/assets/a.jpg' }), { asset: '/assets/a.jpg' });
   assert.equal(sameMedia({ mediaId: 1 }, { asset: '/assets/a.jpg' }), false);
 });
+
+test('replaceWarning says where a media item is used and that replacing it is immediate and final', async () => {
+  const { replaceWarning } = await import('../public/js/console/site/mediaPicker.js');
+  const all = replaceWarning({ draft: true, live: true, revisions: 3 });
+  assert.match(all, /used on the live site, in your draft and in 2 earlier versions/);
+  assert.match(all, /changes them immediately/);
+  assert.match(all, /cannot be undone/);
+  assert.match(replaceWarning({ draft: false, live: false, revisions: 1 }), /used in 1 earlier version —/);
+  assert.match(replaceWarning({ draft: true, live: false, revisions: 0 }), /used in your draft —/);
+  const unused = replaceWarning({ draft: false, live: false, revisions: 0 });
+  assert.match(unused, /not used anywhere yet/);
+  assert.match(unused, /cannot be undone/);
+  assert.match(replaceWarning(undefined), /not used anywhere yet/);
+});

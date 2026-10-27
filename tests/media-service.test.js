@@ -202,6 +202,62 @@ test('replace keeps the id so references remain valid', async () => {
   assert.ok(w.audit.entries.some((e) => e.action === 'media.replace'));
 });
 
+test('replace keeps the old file on disk (and logs it) when earlier published versions used the item', async () => {
+  const w = world();
+  const logged = [];
+  w.media.logger = { info: (...a) => logged.push(a.join(' ')), error: (...a) => logged.push(a.join(' ')) };
+  const row = await w.media.upload(actor, { buffer: png(4, 4), declaredType: 'image/png', name: 'old.png' });
+  await edit(w, useImage(row.MediaId));
+  await publishNow(w);
+  const replaced = await w.media.replace(actor, row.MediaId, { buffer: gif(8, 8), declaredType: 'image/gif' });
+  assert.ok(await w.store.exists(row.StoredName), 'the old file stays');
+  assert.ok(await w.store.exists(replaced.StoredName));
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], new RegExp(row.StoredName));
+  const audit = w.audit.entries.find((e) => e.action === 'media.replace');
+  assert.equal(audit.summary.keptOldFile, row.StoredName);
+});
+
+test('un-archive: PATCH { Archived: false } brings an archived item back, audited, and unblocks publishing', async () => {
+  const w = world();
+  const row = await w.media.upload(actor, { buffer: png(4, 4), declaredType: 'image/png', name: 'old.png' });
+  await edit(w, useImage(row.MediaId));
+  const old = await publishNow(w);
+  await edit(w, dropImage);
+  await publishNow(w);
+  await w.media.remove(actor, row.MediaId, { confirm: true });
+  const d = await w.site.getDraft();
+  const restored = await w.site.restore(actor, old.revisionId, { baseVersion: d.version, confirm: true });
+  assert.deepEqual(restored.archivedNames, ['old'], 'restore names what is archived');
+  const check = await w.site.validateDraft();
+  assert.match(check.errors['media.archived'] || '', /"old"/, 'the publish dialog can show it before publishing');
+  await rejects(publishNow(w), 400, 'VALIDATION_FAILED');
+
+  await rejects(w.media.update(actor, row.MediaId, { Archived: true }), 400, 'VALIDATION_FAILED');
+  await rejects(w.media.update(actor, row.MediaId, { Archived: 'no' }), 400, 'VALIDATION_FAILED');
+  const back = await w.media.update(actor, row.MediaId, { Archived: false }, '127.0.0.1');
+  assert.equal(back.ArchivedAt, null);
+  assert.equal((await w.media.list({})).total, 1, 'listed again');
+  const entries = w.audit.entries.filter((e) => e.action === 'media.unarchive');
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].entityId, row.MediaId);
+  assert.equal(entries[0].ip, '127.0.0.1');
+  assert.deepEqual((await w.site.validateDraft()).errors, {});
+  await publishNow(w);
+
+  // Not archived: nothing to do, nothing audited. Other fields still save alongside.
+  const again = await w.media.update(actor, row.MediaId, { Archived: false, AltText: 'Tray' });
+  assert.equal(again.AltText, 'Tray');
+  assert.equal(w.audit.entries.filter((e) => e.action === 'media.unarchive').length, 1);
+});
+
+test('validateDraft lists missing media too', async () => {
+  const w = world();
+  await edit(w, useImage(4321));
+  const check = await w.site.validateDraft();
+  assert.match(check.errors['media.missing'] || '', /4321/);
+});
+
 test('rename/alt update rejects unknown fields', async () => {
   const w = world();
   const row = await w.media.upload(actor, { buffer: png(4, 4), declaredType: 'image/png', name: 'a.png' });
@@ -333,6 +389,8 @@ test('media routes over HTTP: list, patch, replace, delete', async () => {
     assert.equal(patched.status, 200);
     assert.equal(patched.json.AltText, 'New alt');
     assert.equal((await w.srv.call('PATCH', `/api/m/media/${row.MediaId}`, { as: 'superadmin', body: { Bytes: 1 } })).status, 400);
+    assert.equal((await w.srv.call('PATCH', `/api/m/media/${row.MediaId}`, { as: 'admin', body: { Archived: false } })).status, 403, 'un-archive is superadmin only');
+    assert.equal((await w.srv.call('PATCH', `/api/m/media/${row.MediaId}`, { as: 'superadmin', body: { Archived: false } })).status, 200);
     const put = await rawCall(w.srv.base, 'PUT', `/api/m/media/${row.MediaId}/file`, { type: 'image/gif', body: gif(9, 9) });
     assert.equal(put.status, 200);
     assert.equal((await put.json()).MediaId, row.MediaId);

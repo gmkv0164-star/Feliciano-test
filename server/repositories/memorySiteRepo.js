@@ -85,7 +85,7 @@ function createMemorySiteRepo({ media = null } = {}) {
 
     async mediaStatus(_exec, mediaIds) {
       return validIds(mediaIds).filter((id) => findMedia(id)).sort((a, b) => a - b)
-        .map((id) => ({ MediaId: id, ArchivedAt: clone(findMedia(id).ArchivedAt ?? null) }));
+        .map((id) => ({ MediaId: id, ArchivedAt: clone(findMedia(id).ArchivedAt ?? null), DisplayName: findMedia(id).DisplayName ?? null }));
     },
 
     /** `{ lock }` is accepted for parity with the SQL repository; a single-threaded map needs no lock. */
@@ -104,7 +104,7 @@ function createMemorySiteRepo({ media = null } = {}) {
 
     // ---- test and preview helpers (not part of the SQL interface) ----
     /** Adds or replaces media rows: [{ MediaId, ArchivedAt }]. */
-    seedMedia(rows) { for (const r of rows) state.media.set(r.MediaId, { MediaId: r.MediaId, ArchivedAt: r.ArchivedAt ?? null }); },
+    seedMedia(rows) { for (const r of rows) state.media.set(r.MediaId, { MediaId: r.MediaId, ArchivedAt: r.ArchivedAt ?? null, DisplayName: r.DisplayName ?? null }); },
     /** Sorted media ids recorded for one usage scope. */
     usage(scope, revisionId = null) { return state.usage.filter((u) => u.Scope === scope && u.RevisionId === revisionId).map((u) => u.MediaId).sort((a, b) => a - b); },
     snapshot() { return structuredClone(state); },

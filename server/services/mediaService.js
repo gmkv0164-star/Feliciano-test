@@ -94,23 +94,42 @@ class MediaService {
     }
   }
 
+  /**
+   * Edits the details. `{ Archived: false }` (alone or with other fields) un-archives the item, so a
+   * restored version that uses it can be published again; archiving stays the job of DELETE.
+   */
   async update(actor, id, body, ip = null) {
+    const isObject = body && typeof body === 'object' && !Array.isArray(body);
+    const { Archived: archived, ...rest } = isObject ? body : {};
+    const unarchive = isObject && Object.prototype.hasOwnProperty.call(body, 'Archived');
+    if (unarchive && archived !== false) throw validation({ Archived: 'Only false is accepted here (un-archive). Use Delete to archive an item.' });
     // An empty body is a no-op (the details dialog saved with nothing changed), not an error.
-    const isEmpty = body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 0;
-    const fields = isEmpty ? {} : validateObject(UPDATE_FIELDS, body, { partial: true });
+    const isEmpty = isObject && Object.keys(rest).length === 0;
+    const fields = isEmpty ? {} : validateObject(UPDATE_FIELDS, isObject ? rest : body, { partial: true });
     const mediaId = this._id(id);
     return this.db.tx(async (t) => {
       const current = await this.repo.get(t, mediaId, { lock: true });
       if (!current) throw notFound('That media item was not found.');
+      const bringBack = unarchive && !!current.ArchivedAt;
       // Nothing to change: no write, no audit row, UpdatedAt untouched.
-      if (!Object.keys(fields).length) return current;
-      await this.repo.update(t, mediaId, fields);
-      await this.audit.record(t, { actor, action: 'media.update', entityType: 'media', entityId: mediaId, summary: { fields: Object.keys(fields) }, ip });
+      if (!Object.keys(fields).length && !bringBack) return current;
+      if (Object.keys(fields).length) {
+        await this.repo.update(t, mediaId, fields);
+        await this.audit.record(t, { actor, action: 'media.update', entityType: 'media', entityId: mediaId, summary: { fields: Object.keys(fields) }, ip });
+      }
+      if (bringBack) {
+        await this.repo.unarchive(t, mediaId);
+        await this.audit.record(t, { actor, action: 'media.unarchive', entityType: 'media', entityId: mediaId, summary: { name: current.DisplayName }, ip });
+      }
       return this.repo.get(t, mediaId);
     });
   }
 
-  /** New file, same MediaId, so every reference stays valid. The family (image or video) must match. */
+  /**
+   * New file, same MediaId, so every reference stays valid. The family (image or video) must match.
+   * It takes effect at once wherever the item is used. When earlier published versions used it, the
+   * old file is kept on disk (and logged) rather than deleted, so it can still be recovered by hand.
+   */
   async replace(actor, id, { buffer, declaredType } = {}, ip = null) {
     const mediaId = this._id(id);
     const file = checkFile(buffer, declaredType);
@@ -126,15 +145,24 @@ class MediaService {
       result = await this.db.tx(async (t) => {
         const current = await this.repo.get(t, mediaId, { lock: true });
         sameFamily(current);
+        const usage = usageOf((await this.site.mediaUsage(t, [mediaId]))[0]);
+        const keep = usage.revisions > 0;
         await this.repo.replaceFile(t, mediaId, { StoredName: storedName, Mime: file.mime, Bytes: buffer.length, Width: file.width, Height: file.height, Sha256: sha256(buffer) });
-        await this.audit.record(t, { actor, action: 'media.replace', entityType: 'media', entityId: mediaId, summary: { from: current.Mime, to: file.mime, bytes: buffer.length }, ip });
-        return { row: await this.repo.get(t, mediaId), old: current.StoredName };
+        await this.audit.record(t, {
+          actor, action: 'media.replace', entityType: 'media', entityId: mediaId,
+          summary: { from: current.Mime, to: file.mime, bytes: buffer.length, ...(keep ? { keptOldFile: current.StoredName } : {}) }, ip,
+        });
+        return { row: await this.repo.get(t, mediaId), old: current.StoredName, keep, revisions: usage.revisions };
       });
     } catch (e) {
       await this._discard(storedName);
       throw e;
     }
-    await this._discard(result.old); // after commit: the row no longer points at it
+    if (result.keep) {
+      this.logger.info(`media ${mediaId}: replaced; kept the old file ${result.old} because ${result.revisions} published version(s) used it.`);
+    } else {
+      await this._discard(result.old); // after commit: the row no longer points at it
+    }
     return result.row;
   }
 
