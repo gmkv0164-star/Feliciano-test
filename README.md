@@ -168,15 +168,21 @@ Only the **superadmin** can change the public website. It is a set of screens in
 - Build pages from sections: add, remove, reorder, hide or duplicate them; add pages and set up the menu links.
 - Change branding (colours, fonts, logo), search settings (titles, descriptions, preview images) and the wording
   around payment. Payment wording is presentation only: nothing is charged online.
-- Keep a **draft** that visitors never see. Changes save as the draft while you work.
+- Keep a **draft** that visitors never see. Changes save as the draft while you work. The whole site can be up to
+  1 MB (1,000,000 bytes as saved); the editor says so instead of saving when it is larger. A save the server refuses
+  for a reason that retrying cannot fix is shown once and retried only after the next edit or **Save draft**.
 - **Preview** the draft exactly as visitors would see it, then **publish** when happy. A list of warnings (missing
   alt text, broken links, empty pages) is shown before publishing.
 - **Time Machine:** every publish is kept as a version. Compare any two versions, or restore an old one;
   restoring becomes a new draft, so nothing is lost and nothing goes live until you publish.
 
 **Media library.** Upload images (PNG, JPEG, WebP, GIF, up to 5 MB each) and short MP4 videos (up to 25 MB), sort them
-into folders, give them alt text, replace a file in place, and see where each one is used. A file that is still in use
-cannot be deleted. Videos from YouTube or Vimeo show as link cards, because the site's security policy blocks
+into folders, give them alt text, replace a file in place, and see where each one is used. Replacing a file asks first,
+saying where the item is used: the new file shows everywhere at once and this cannot be undone from the screen (when
+earlier published versions used the item, the old file is kept in `storage/media` and logged, for recovery by hand).
+A file that is still in use cannot be deleted; one used only by old versions is archived instead, and **Un-archive**
+brings it back (needed before publishing a restored version that uses it; the publish dialog and the restore message
+name such items). Videos from YouTube or Vimeo show as link cards, because the site's security policy blocks
 third-party frames.
 
 **Security notes**
@@ -345,4 +351,6 @@ Expect small first-run fixes (driver quirks, environment differences) — that i
 - The photo for "Sweet and Spicy Pork" appears in the hero only (it has no price on your menu).
 - Menu product images are still chosen by path (`/assets/...`); the media library is for website content.
 - A replaced media file can look unchanged to visitors for up to 5 minutes, because browsers keep a copy.
+- Public media (`/media/:id`) has its own allowance of 3,000 requests a minute per address (`mediaRateLimit`), apart
+  from the API's 600.
 - Unsaved edits carried across a screen change live in the browser's memory only; closing the tab loses them.
