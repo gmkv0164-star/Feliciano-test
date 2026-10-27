@@ -186,3 +186,16 @@ test('the counters are read from the database clock, never the application clock
   assert.match(sql, /SYSUTCDATETIME\(\)/);
   assert.ok(!/@now\s*=\s*@/.test(sql), 'the window must not be anchored to a value sent by the app');
 });
+
+test('the MERGE has a single WHEN MATCHED action, as SQL Server requires', async () => {
+  // SQL Server refuses a MERGE with two UPDATE actions (error 10714). The fake above simulates the
+  // MERGE, so without this check a statement the real server rejects would still pass every test
+  // while production quietly fell back to in-process counting.
+  const db = fakeDb();
+  const rl = new SqlRateLimiter({ db, windowMs: 1000, max: 5, prefix: 'x:', logger: quiet });
+  await rl.take('k');
+  const merge = db.queries.find((q) => /MERGE dbo\.RateLimits/.test(q));
+  assert.ok(merge, 'take() must use the MERGE');
+  assert.equal((merge.match(/WHEN MATCHED/g) || []).length, 1);
+  assert.equal((merge.match(/THEN UPDATE/g) || []).length, 1);
+});

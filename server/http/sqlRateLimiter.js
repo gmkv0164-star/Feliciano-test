@@ -13,7 +13,8 @@
  *
  *   One statement per check.  The MERGE below opens the window, rolls it, or increments it in a
  *   single atomic operation under HOLDLOCK, so two simultaneous requests cannot both read a count
- *   of four and both write five.
+ *   of four and both write five. SQL Server allows only one UPDATE action per MERGE (error 10714),
+ *   so rolling versus incrementing is decided by CASE inside a single WHEN MATCHED.
  *
  *   It fails open, to memory.  If the database is unreachable the limiter does not block the
  *   whole site, and it does not stop limiting either: it falls back to an in-process counter,
@@ -73,10 +74,10 @@ class SqlRateLimiter {
          DECLARE @out TABLE (Hits INT);
          MERGE dbo.RateLimits WITH (HOLDLOCK) AS t
          USING (SELECT @k AS K) AS s ON t.BucketKey = s.K
-         WHEN MATCHED AND t.WindowStart > DATEADD(MILLISECOND, -@win, @now)
-           THEN UPDATE SET Hits = t.Hits + 1
-         WHEN MATCHED
-           THEN UPDATE SET Hits = 1, WindowStart = @now, ExpiresAt = DATEADD(MILLISECOND, @win, @now)
+         WHEN MATCHED THEN UPDATE SET
+           Hits        = CASE WHEN t.WindowStart > DATEADD(MILLISECOND, -@win, @now) THEN t.Hits + 1 ELSE 1 END,
+           WindowStart = CASE WHEN t.WindowStart > DATEADD(MILLISECOND, -@win, @now) THEN t.WindowStart ELSE @now END,
+           ExpiresAt   = CASE WHEN t.WindowStart > DATEADD(MILLISECOND, -@win, @now) THEN t.ExpiresAt ELSE DATEADD(MILLISECOND, @win, @now) END
          WHEN NOT MATCHED
            THEN INSERT (BucketKey, WindowStart, Hits, ExpiresAt)
                 VALUES (s.K, @now, 1, DATEADD(MILLISECOND, @win, @now))
