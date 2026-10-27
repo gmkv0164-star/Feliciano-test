@@ -28,7 +28,7 @@ import { TEXT_TOKENS } from '../../site/content/registry.js';
 import { mediaSrc } from '../../site/render/links.js';
 import { pickMedia, pickAssetMedia, ASSET_FILES } from './mediaPicker.js';
 import {
-  joinPath, nearestPath, blockToEditable, editableToBlock, normalizeHex, parseIntField, counterText, linkDefault, starterValue, fieldWarning,
+  joinPath, nearestPath, blockToEditable, editableToBlock, normalizeHex, parseIntField, counterText, linkDefault, starterValue, fieldWarning, pickedMedia,
 } from './fieldkit.js';
 
 let seq = 0;
@@ -287,8 +287,7 @@ function mediaControl(spec, value, opts) {
       let picked;
       try { picked = await opts.pickMedia({ accept: acceptOf(spec) }); } catch (e) { err.textContent = msgOf(e); return; }
       if (!picked) return;
-      const next = { ...picked };
-      if (media?.alt && !next.alt) next.alt = media.alt;
+      const next = pickedMedia(media, picked);
       if (attempt(opts.onChange, err, next, spec, opts.path)) { media = next; refresh(); }
     },
   }, 'Choose…');

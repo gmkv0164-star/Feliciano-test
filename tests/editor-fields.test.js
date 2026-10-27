@@ -187,3 +187,17 @@ test('fieldWarning reports the validator message for the field or one inside it'
   assert.equal(fieldWarning({ type: 'link' }, null, 'a.link'), '');
   assert.equal(fieldWarning({ type: 'color' }, '#abcdef', 'c'), '');
 });
+
+test('pickedMedia keeps the alt text only when the same file is picked again', async () => {
+  const { pickedMedia, sameMedia } = await import('../public/js/console/site/fieldkit.js');
+  const prev = { mediaId: 7, alt: 'Chicken tray' };
+  assert.deepEqual(pickedMedia(prev, { mediaId: 7 }), { mediaId: 7, alt: 'Chicken tray' }, 'same item, no library alt');
+  assert.deepEqual(pickedMedia(prev, { mediaId: 7, alt: 'Library alt' }), { mediaId: 7, alt: 'Chicken tray' }, 'same item keeps the alt written here');
+  assert.deepEqual(pickedMedia(prev, { mediaId: 8 }), { mediaId: 8 }, 'a different item without alt clears it');
+  assert.deepEqual(pickedMedia(prev, { mediaId: 8, alt: 'Pork tray' }), { mediaId: 8, alt: 'Pork tray' }, 'a different item brings its own alt');
+  assert.deepEqual(pickedMedia(prev, { asset: '/assets/logo.jpg' }), { asset: '/assets/logo.jpg' }, 'library item to asset clears it');
+  assert.deepEqual(pickedMedia({ asset: '/assets/a.jpg', alt: 'A' }, { asset: '/assets/a.jpg' }), { asset: '/assets/a.jpg', alt: 'A' }, 'same asset keeps it');
+  assert.deepEqual(pickedMedia(null, { mediaId: 3, alt: 'X' }), { mediaId: 3, alt: 'X' }, 'nothing chosen before');
+  assert.deepEqual(pickedMedia(undefined, { asset: '/assets/a.jpg' }), { asset: '/assets/a.jpg' });
+  assert.equal(sameMedia({ mediaId: 1 }, { asset: '/assets/a.jpg' }), false);
+});

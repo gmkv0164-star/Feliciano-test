@@ -122,6 +122,25 @@ export function starterValue(spec) {
   }
 }
 
+/** True when two media values point at the same file (the same library item, or the same bundled asset). */
+export function sameMedia(a, b) {
+  if (!a || !b) return false;
+  if (a.mediaId !== undefined || b.mediaId !== undefined) return a.mediaId === b.mediaId;
+  return typeof a.asset === 'string' && a.asset === b.asset;
+}
+
+/**
+ * The value a media field takes after the picker returned `picked`. Re-picking the same file keeps the
+ * alt text written for it here; a different file brings its own alt text (from the library), or none,
+ * so the description of the previous image never stays on a new one.
+ */
+export function pickedMedia(prev, picked) {
+  const next = { ...picked };
+  if (sameMedia(prev, picked) && prev.alt) next.alt = prev.alt;
+  else if (!next.alt) delete next.alt;
+  return next;
+}
+
 /** The validator's message for `path` or a value inside it ('' when the value is fine). Never throws. */
 export function fieldWarning(spec, value, path) {
   const errors = {};
