@@ -188,6 +188,22 @@ test('document over 1 MB is refused', async () => {
   assert.ok(r.errors._);
 });
 
+test('the 1 MB document limit is 1,000,000 bytes of UTF-8, not characters', async () => {
+  const { validateDocument, documentBytes } = await loadD();
+  const { LIMITS } = await import('../public/js/site/content/schema.js');
+  assert.equal(LIMITS.docBytes, 1000000);
+  const R = await loadR();
+  const doc = await baseDoc();
+  assert.equal(documentBytes(doc), Buffer.byteLength(JSON.stringify(doc), 'utf8'));
+  // 400,000 three-byte characters: well under a million characters, over a million bytes.
+  const big = [{ type: 'p', children: [{ text: '€'.repeat(400000) }] }];
+  doc.pages.push(contentPage('ffffffff', 'about', [{ id: 'sssssss1', type: 'richText', hidden: false, settings: { ...R.SECTION_TYPES.richText.defaults(), body: big }, style: {} }]));
+  assert.ok(JSON.stringify(doc).length < 1000000);
+  const r = validateDocument(doc);
+  assert.equal(r.ok, false);
+  assert.match(r.errors._ || '', /larger than 1 MB/);
+});
+
 test('rich text is capped per section, summed across all richtext values', async () => {
   const { validateDocument } = await loadD();
   const para = (n) => [{ type: 'p', children: [{ text: 'x'.repeat(n) }] }];

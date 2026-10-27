@@ -25,7 +25,7 @@ test.beforeEach(() => { calls.length = 0; });
  * while the upload is still being written. Resolves with the response even if the server closes the
  * socket mid-upload (that is an allowed way to refuse an unread body).
  */
-function raw(path, { as, csrf, type, body = Buffer.alloc(0), chunked = false, headers = {} } = {}) {
+function raw(path, { method = 'POST', as, csrf, type, body = Buffer.alloc(0), chunked = false, headers = {} } = {}) {
   const url = new URL(srv.base + path);
   const h = { ...headers };
   if (type) h['content-type'] = type;
@@ -33,7 +33,7 @@ function raw(path, { as, csrf, type, body = Buffer.alloc(0), chunked = false, he
   if (chunked) h['transfer-encoding'] = 'chunked'; else h['content-length'] = String(body.length);
   const started = Date.now();
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: url.hostname, port: url.port, path: url.pathname + url.search, method: 'POST', headers: h, agent: false }, (res) => {
+    const req = http.request({ host: url.hostname, port: url.port, path: url.pathname + url.search, method, headers: h, agent: false }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {
@@ -152,6 +152,27 @@ test('existing JSON routes unchanged: a 256 KB+ JSON body is still 413', async (
   assert.equal(ok.status, 201);
   const notJson = await raw('/api/m/orders', { as: 'admin', type: 'image/png', body: Buffer.alloc(8, 1) });
   assert.equal(notJson.status, 415);
+});
+
+test('PUT /api/m/site/draft has its own JSON cap: a 1 MB+ document fits, more than 4 MiB is 413', async () => {
+  // A site document may be up to 1,000,000 UTF-8 bytes; the 256 KB cap of every other JSON route would refuse it.
+  const doc = Buffer.from(JSON.stringify({ document: { x: '€'.repeat(340000) }, baseVersion: 1 }));
+  assert.ok(doc.length > 1000000);
+  const ok = await raw('/api/m/site/draft', { method: 'PUT', as: 'superadmin', type: 'application/json', body: doc });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  const huge = Buffer.from(JSON.stringify({ document: { x: 'a'.repeat(4 * 1024 * 1024) }, baseVersion: 1 }));
+  const r = await raw('/api/m/site/draft', { method: 'PUT', as: 'superadmin', type: 'application/json', body: huge });
+  assert.equal(r.status, 413);
+  assert.equal(r.json.error.code, 'PAYLOAD_TOO_LARGE');
+  // Only that route: publish keeps the ordinary cap.
+  const big = Buffer.from(JSON.stringify({ x: 'a'.repeat(300 * 1024) }));
+  assert.equal((await raw('/api/m/site/publish', { as: 'superadmin', type: 'application/json', body: big })).status, 413);
+});
+
+test('router.add rejects a maxJsonBytes that is not a positive finite number', () => {
+  const router = new Router();
+  for (const bad of [0, -1, Infinity, NaN, '10', null]) assert.throws(() => router.add('PUT', '/api/z', 'public', () => {}, { maxJsonBytes: bad }), TypeError, String(bad));
+  router.add('PUT', '/api/ok', 'public', () => {}, { maxJsonBytes: 10 });
 });
 
 test('JSON routes never expose ctx.rawBody', async () => {

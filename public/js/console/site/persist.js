@@ -8,7 +8,9 @@
 //                    what is still unsaved. `force` sends the document even when nothing changed.
 //   saveNow()        the "Save draft" button: retries after a conflict and toasts on success.
 //   autosave()       call after every change: refreshes the state and saves 3 s after the last change
-//                    (held while a conflict stands, the publish dialog is open or the screen has left).
+//                    (held while a conflict stands, the publish dialog is open or the screen has left,
+//                    and after a refusal that retrying cannot fix: a 4xx other than 409/429, or a
+//                    document over the size limit; then it waits for the next edit or Save draft).
 //   publish(), discard(), loadDraft(), flush(), leave()
 //   state            'saved' | 'dirty' | 'saving' | 'conflict' (also passed to onState on every change)
 // onLoaded() runs after the document was replaced by the server's (Load the newer draft, reload, discard).
@@ -20,7 +22,7 @@
 import { h, clear, mount, fmtDateTime } from '../../core/dom.js';
 import { get, put, post, ApiError, describeError } from '../../core/api.js';
 import { openDialog, confirmDialog, toast, toastError } from '../../core/ui.js';
-import { siteDiff, diffSummary } from '../../site/content/index.js';
+import { siteDiff, diffSummary, documentBytes, LIMITS } from '../../site/content/index.js';
 
 export const AUTOSAVE_MS = 3000;
 export const STATUS = { saved: 'Saved', dirty: 'Unsaved changes', saving: 'Saving…', conflict: 'Conflict' };
@@ -59,6 +61,15 @@ export const summaryList = (diff) => {
   return h('ul', { class: 'se-change-list' }, text.split('; ').map((t) => h('li', null, t)));
 };
 
+/** A save refusal that the same document cannot get past by being sent again: a 4xx other than 409 and 429. */
+const isFinalRefusal = (e) => e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 409 && e.status !== 429;
+
+/** What to say when the draft is over the size limit, with its size. */
+function tooLargeMessage(doc) {
+  const mb = (n) => (n / 1000000).toFixed(2);
+  return `The site is too large to save: ${mb(documentBytes(doc))} MB, and a draft can be at most ${mb(LIMITS.docBytes).replace(/.00$/, '')} MB. Remove some text, sections or pages, then save again.`;
+}
+
 export function createPersistence(editor, { version: v0, publishedRevisionId: r0, canEdit = true, onState = () => {}, onLoaded = () => {}, io: ioIn } = {}) {
   const io = { ...REAL_IO, ...(ioIn || {}) }; // `io` lets the unit tests stand in for the API and the dialogs
   let version = v0;
@@ -70,6 +81,7 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
   let forcePending = false; // "Keep my version" chosen: the next save sends the document even when it is not dirty
   let disposed = false; // the screen has left the page: nothing is scheduled any more
   let conflictInfo = null; // { details, dialog } of the conflict shown last, so leaving can carry it on
+  let held = null; // the document a refusal that retrying cannot fix was about: autosave waits until it changes
 
   const unsaved = () => editor.dirty || forcePending;
   const currentStatus = () => (conflict ? 'conflict' : saving ? 'saving' : unsaved() ? 'dirty' : 'saved');
@@ -80,6 +92,7 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
   function scheduleAutosave() {
     clearTimeout(autoTimer);
     if (disposed || publishing || conflict || !canEdit || !unsaved()) return;
+    if (held !== null && JSON.stringify(editor.doc) === held) return;
     autoTimer = setTimeout(() => { save(); }, AUTOSAVE_MS);
   }
 
@@ -93,12 +106,21 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
     if (!editor.dirty && !push) { refresh(); return Promise.resolve(true); }
     const snapshot = JSON.stringify(editor.doc);
     const sentVersion = version;
+    // The server would refuse it (400 or 413): say so here, once per version of the document, and send nothing.
+    if (documentBytes(editor.doc) > LIMITS.docBytes) {
+      if (held !== snapshot) io.toast(tooLargeMessage(editor.doc), 'error');
+      held = snapshot;
+      if (disposed) carried = { document: JSON.parse(snapshot), baseVersion: version, conflict: false, details: null };
+      refresh();
+      return Promise.resolve(false);
+    }
     saving = (async () => {
       setStatus('saving');
       try {
         const r = await io.put('/api/m/site/draft', { document: JSON.parse(snapshot), baseVersion: version });
         version = r.version;
         forcePending = false;
+        held = null;
         // Edits made while the request ran stay unsaved; the next autosave sends them.
         if (JSON.stringify(editor.doc) === snapshot) editor.markSaved();
         return true;
@@ -110,7 +132,11 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
           if (isConflict) conflict = true;
           if (!isConflict) io.toastError(e);
         } else if (isConflict) { conflict = true; conflictDialog(e.details, 'save'); }
-        else io.toastError(e);
+        else {
+          // A refusal that sending the same document again cannot fix is shown once and not retried.
+          if (isFinalRefusal(e)) held = snapshot;
+          io.toastError(e);
+        }
         return false;
       } finally {
         saving = null;
@@ -122,7 +148,9 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
   }
 
   async function saveNow() {
+    if (publishing) { io.toast('Finish or cancel publishing first: the draft under review cannot change.', 'error'); return; }
     conflict = false; // an explicit save tries again, and shows the conflict again if it still stands
+    held = null; // and sends a refused document once more
     const ok = await save();
     if (ok && !unsaved()) io.toast('Draft saved');
   }
@@ -198,12 +226,13 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
     let opened = false;
     try {
       if (!(await flush())) return;
-      let changes; let check;
-      try { [changes, check] = await Promise.all([io.get('/api/m/site/changes'), io.get('/api/m/site/validate')]); } catch (e) { io.toastError(e); return; }
-      if (unsaved()) { io.toast('The draft changed while the summary loaded. Open Publish again to review it.', 'error'); return; }
-      // Exactly the draft the summary describes: if it moves, the server answers DRAFT_CHANGED.
+      // Exactly the draft the summary describes: taken before it loads, so a save that lands meanwhile
+      // stops the review here; if the draft moves later, the server answers DRAFT_CHANGED.
       const reviewedVersion = version;
       const expectedRevisionId = publishedRevisionId;
+      let changes; let check;
+      try { [changes, check] = await Promise.all([io.get('/api/m/site/changes'), io.get('/api/m/site/validate')]); } catch (e) { io.toastError(e); return; }
+      if (unsaved() || version !== reviewedVersion || saving) { io.toast('The draft changed while the summary loaded. Open Publish again to review it.', 'error'); return; }
       opened = true;
       publishDialog({ changes, check, reviewedVersion, expectedRevisionId });
     } finally {

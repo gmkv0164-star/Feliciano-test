@@ -13,6 +13,7 @@ const { MEDIA_TYPES } = require('../services/mediaService');
 const { created } = require('../http/reply');
 const R = (resource, action) => ({ resource, action });
 /** The two raw-body routes (upload and replace): the declared type picks the cap; the service re-checks the sniffed type. */
+const DRAFT_JSON = { maxJsonBytes: 4 * 1024 * 1024 };
 const MEDIA_RAW = { rawBody: { types: [...MEDIA_TYPES], maxBytes: (type) => MEDIA_LIMITS[familyOf(type)] } };
 const declaredType = (ctx) => String(ctx.req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
 
@@ -185,7 +186,8 @@ function buildRoutes(s) {
   // The published site is public: it is the one document visitors see, never the draft.
   add('GET', '/api/public/site', 'public', () => s.site.publicSite());
   add('GET', '/api/m/site/draft', R('site', 'view'), () => s.site.getDraft());
-  add('PUT', '/api/m/site/draft', R('site', 'update'), (ctx) => s.site.saveDraft(ctx.actor, ctx.body, ctx.ip));
+  // The draft is the one JSON body allowed past 256 KB: a document of up to 1,000,000 UTF-8 bytes plus its envelope.
+  add('PUT', '/api/m/site/draft', R('site', 'update'), (ctx) => s.site.saveDraft(ctx.actor, ctx.body, ctx.ip), DRAFT_JSON);
   add('POST', '/api/m/site/draft/discard', R('site', 'update'), (ctx) => s.site.discardDraft(ctx.actor, ctx.body, ctx.ip));
   add('GET', '/api/m/site/validate', R('site', 'view'), () => s.site.validateDraft());
   add('GET', '/api/m/site/changes', R('site', 'view'), () => s.site.changes());

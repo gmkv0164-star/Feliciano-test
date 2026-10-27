@@ -6,13 +6,15 @@ export const ID_RE = /^[a-z0-9]{8}$/;
 export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const COLOR_RE = /^#[0-9a-f]{6}$/;
 export const ASSET_RE = /^\/assets\/[A-Za-z0-9_./-]+$/;
+/** Media ids are SQL Server INT values: anything larger would overflow the CAST in the usage queries. */
+export const MAX_MEDIA_ID = 2147483647;
 
 export const SYSTEM_LINK_KEYS = ['home', 'menu', 'weekly', 'login', 'register', 'orders', 'account', 'cart'];
 export const RICH_BLOCKS = ['p', 'h2', 'h3', 'ul', 'ol', 'quote'];
 export const RESERVED_SLUGS = ['menu', 'weekly', 'weekly-orders', 'checkout', 'orders', 'account', 'login', 'register', 'staff-redirect', 'p', 'admin', 'staff', 'superadmin', 'api', 'media', 'site'];
 
 export const LIMITS = Object.freeze({
-  docBytes: 1024 * 1024,
+  docBytes: 1000000, // UTF-8 bytes of the serialised document (see documentBytes)
   pages: 50,
   sectionsPerPage: 40,
   listItems: 24,
@@ -79,7 +81,7 @@ function validateMedia(spec, raw, path, errors) {
   const out = {};
   if (hasId === hasAsset) { errors[path] = 'Use either a library item or a bundled asset.'; return undefined; }
   if (hasId) {
-    if (!Number.isInteger(raw.mediaId) || raw.mediaId <= 0) errors[sub(path, 'mediaId')] = 'Must be a positive whole number.';
+    if (!Number.isInteger(raw.mediaId) || raw.mediaId <= 0 || raw.mediaId > MAX_MEDIA_ID) errors[sub(path, 'mediaId')] = 'Must be a positive whole number.';
     else out.mediaId = raw.mediaId;
   } else if (typeof raw.asset !== 'string' || !ASSET_RE.test(raw.asset) || raw.asset.includes('..')) {
     errors[sub(path, 'asset')] = 'Must be a path under /assets/.';

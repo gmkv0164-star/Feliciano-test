@@ -7,10 +7,15 @@ function checkRawBodySpec(method, pattern, spec) {
   const m = spec.maxBytes;
   if (typeof m !== 'function' && !(typeof m === 'number' && Number.isFinite(m) && m > 0)) throw new TypeError(`${where}.maxBytes must be a positive finite number or a function.`);
 }
+/** A route's own JSON body cap (`opts.maxJsonBytes`), checked at registration like the raw-body spec. */
+function checkMaxJson(method, pattern, m) {
+  if (!(typeof m === 'number' && Number.isFinite(m) && m > 0)) throw new TypeError(`${method} ${pattern}: opts.maxJsonBytes must be a positive finite number.`);
+}
 class Router {
   constructor() { this.routes = []; }
   add(method, pattern, auth, handler, opts = {}) {
     if (opts && opts.rawBody !== undefined) checkRawBodySpec(method, pattern, opts.rawBody);
+    if (opts && opts.maxJsonBytes !== undefined) checkMaxJson(method, pattern, opts.maxJsonBytes);
     const keys = [];
     const re = new RegExp('^' + pattern.replace(/\/:([A-Za-z]+)/g, (_, k) => { keys.push(k); return '/([^/]+)'; }) + '/?$');
     this.routes.push({ method, pattern, re, keys, auth, handler, opts: opts || {} });

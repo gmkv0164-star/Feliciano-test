@@ -17,6 +17,8 @@ function loadConfig(env = process.env) {
     // Uploaded website media, outside public/ and served only through GET /media/:id.
     mediaDir: env.MEDIA_DIR || path.join(__dirname, '..', 'storage', 'media'),
     apiRateLimit: 600,
+    // GET /media/:id per IP per minute, apart from the API allowance (a page can hold many pictures).
+    mediaRateLimit: 3000,
     // 'sql' counts rate limits in dbo.RateLimits so every instance shares one allowance;
     // 'memory' keeps the old per-process Map. Either way the SQL limiter falls back to memory
     // if the database cannot be reached, so this is a preference, not a single point of failure.

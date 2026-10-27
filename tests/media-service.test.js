@@ -469,6 +469,7 @@ test('R22: /media/:id honours a single byte range', async () => {
       const r = await fetch(url, { headers: { range: bad } });
       assert.equal(r.status, 416, bad);
       assert.equal(r.headers.get('content-range'), `bytes */${buf.length}`);
+      assert.equal(r.headers.get('cache-control'), 'no-store', 'a 416 is never cached');
       await r.arrayBuffer();
     }
     const multi = await fetch(url, { headers: { range: 'bytes=0-1,4-5' } });
@@ -480,16 +481,18 @@ test('R22: /media/:id honours a single byte range', async () => {
   } finally { await w.srv.close(); }
 });
 
-test('R22: /media/:id is rate limited with the API limiter', async () => {
+test('/media/:id has its own, larger allowance, separate from the API limiter', async () => {
   const w = world();
   const row = await w.media.upload(actor, { buffer: png(4, 4), declaredType: 'image/png' });
-  const srv = await startServer({ services: stubServices(), media: w.media, config: { apiRateLimit: 3 } });
+  const srv = await startServer({ services: stubServices(), media: w.media, config: { apiRateLimit: 2, mediaRateLimit: 4 } });
   try {
+    const media = async () => { const r = await fetch(`${srv.base}/media/${row.MediaId}`); await r.arrayBuffer(); return r.status; };
     const codes = [];
-    for (let i = 0; i < 3; i++) { const r = await fetch(`${srv.base}/media/${row.MediaId}`); codes.push(r.status); await r.arrayBuffer(); }
-    const api = await srv.call('GET', '/api/m/media', { as: 'superadmin' });
-    codes.push(api.status);
-    assert.deepEqual(codes, [200, 200, 200, 429], 'one shared allowance for /media and /api');
-    assert.equal((await fetch(`${srv.base}/media/${row.MediaId}`)).status, 429);
+    for (let i = 0; i < 4; i++) codes.push(await media());
+    assert.deepEqual(codes, [200, 200, 200, 200], 'a page full of pictures does not use the API allowance');
+    assert.equal((await srv.call('GET', '/api/m/media', { as: 'superadmin' })).status, 200, 'the API allowance is untouched');
+    assert.equal(await media(), 429, 'the media allowance has its own cap');
+    assert.equal((await srv.call('GET', '/api/m/media', { as: 'superadmin' })).status, 200);
+    assert.equal((await srv.call('GET', '/api/m/media', { as: 'superadmin' })).status, 429);
   } finally { await srv.close(); }
 });

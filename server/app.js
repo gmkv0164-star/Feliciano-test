@@ -56,8 +56,9 @@ function readBody(req, limit) {
   });
 }
 
-async function readJson(req) {
-  const buf = await readBody(req, MAX_BODY);
+/** A JSON body, up to MAX_BODY bytes unless the route sets its own cap (`opts.maxJsonBytes`). */
+async function readJson(req, limit = MAX_BODY) {
+  const buf = await readBody(req, limit);
   if (buf.length === 0) return {};
   try { return JSON.parse(buf.toString('utf8')); } catch { throw new AppError(400, 'BAD_JSON', 'Request body must be valid JSON.'); }
 }
@@ -148,7 +149,8 @@ function authorize(auth, params, method, account) {
  * @param {object} deps
  *  - routes: [{method, path, auth, handler}]
  *  - resolveSession(token) -> Promise<{account, csrf} | null>
- *  - config: { publicOrigin, secureCookies, trustProxy, cookieName, publicDir, apiRateLimit, unreadBodyDrainMs }
+ *  - config: { publicOrigin, secureCookies, trustProxy, cookieName, publicDir, apiRateLimit, mediaRateLimit, unreadBodyDrainMs }
+ *  - limiters: { api, media } (each optional; in-process limiters otherwise)
  *  - logger
  *  - media: { open(id) -> { mime, bytes, stream } | null } for GET /media/:id (absent: every id is 404)
  */
@@ -159,6 +161,8 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
   // Injected by the composition root so the counter can live in the database and be shared by
   // every instance. Falls back to the in-process limiter, which is what the tests use.
   const apiLimiter = limiters.api || new RateLimiter({ windowMs: 60000, max: config.apiRateLimit || 600 });
+  // Public media has its own, larger allowance: one page can show dozens of pictures and video ranges.
+  const mediaLimiter = limiters.media || new RateLimiter({ windowMs: 60000, max: config.mediaRateLimit || 3000 });
   const cookieName = config.cookieName || 'fts_sid';
 
   const clientIp = (req) => (config.trustProxy && req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',')[0].trim() : req.socket.remoteAddress) || 'unknown';
@@ -189,11 +193,11 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
   }
 
   /**
-   * Public, no session, but counted against the same allowance as /api. Archived media is still
+   * Public, no session, counted against its own per-IP allowance (not the /api one). Archived media is still
    * served so old revisions and restores render. A single byte range gets 206 (video seeking).
    */
   async function serveMedia(req, res, id) {
-    if (!(await apiLimiter.take(clientIp(req)))) throw tooMany();
+    if (!(await mediaLimiter.take(clientIp(req)))) throw tooMany();
     const header = req.headers.range;
     const file = media ? await media.open(id, header ? (size) => parseRange(header, size) : null) : null;
     if (!file) return notFoundText(res);
@@ -202,6 +206,7 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
     res.setHeader('Cache-Control', 'public, max-age=300');
     if (file.unsatisfiable) {
       res.statusCode = 416;
+      res.setHeader('Cache-Control', 'no-store'); // the answer depends on the Range header, so it must not be cached
       res.setHeader('Content-Range', `bytes */${file.bytes}`);
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       return res.end('Range not satisfiable');
@@ -234,6 +239,8 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
       const type = mediaType(req);
       if (rawSpec.types.includes(type)) state.drainCap = Math.max(rawCap(rawSpec, type), DRAIN_MIN);
     }
+    const jsonCap = route.opts.maxJsonBytes || MAX_BODY;
+    if (!rawSpec && jsonCap > DRAIN_MIN) state.drainCap = jsonCap;
 
     if (UNSAFE.has(req.method) && !originAllowed(req, config.publicOrigin)) throw forbidden('Cross-site request blocked.');
 
@@ -252,7 +259,8 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
     } else if (UNSAFE.has(req.method)) {
       const ct = String(req.headers['content-type'] || '');
       if (!ct.toLowerCase().startsWith('application/json') && Number(req.headers['content-length'] || 0) > 0) throw new AppError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Send application/json.');
-      body = await readJson(req);
+      if (Number(req.headers['content-length'] || 0) > jsonCap) throw new AppError(413, 'PAYLOAD_TOO_LARGE', 'Request body is too large.');
+      body = await readJson(req, jsonCap);
     }
     const query = Object.fromEntries(url.searchParams);
     const cookiesOut = [];

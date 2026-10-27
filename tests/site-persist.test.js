@@ -189,3 +189,172 @@ test('a conflict still unanswered when its screen is left is carried on again', 
   assert.equal(io.dialogs.at(-1).title, 'The draft was changed elsewhere');
   p3.leave(); // the last test in this file: carrying it once more is fine
 });
+
+// ---- final review: no endless retry, an oversize document is caught here, publish reviews a fixed version ----
+const drain = async () => { for (let i = 0; i < 30; i++) await null; };
+
+test('an autosave refused with a 4xx other than 409/429 is shown once and held until the next edit or Save draft', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { createPersistence, AUTOSAVE_MS } = await loadP();
+  const { createEditor } = await loadM();
+  const { defaultSite } = await loadC();
+  const { ApiError } = await loadA();
+  const io = fakeIo(defaultSite(), 1);
+  const ed = createEditor(defaultSite());
+  const p = createPersistence(ed, { version: 1, io });
+  ed.set('settings.tagline', 'Refused');
+  p.autosave();
+  t.mock.timers.tick(AUTOSAVE_MS);
+  assert.equal(io.puts.length, 1);
+  io.puts[0].reject(new ApiError(413, { error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large.' } }));
+  await drain();
+  assert.equal(io.toasts.filter(([, k]) => k === 'error').length, 1, 'the error is shown');
+  t.mock.timers.tick(AUTOSAVE_MS * 5);
+  await drain();
+  assert.equal(io.puts.length, 1, 'no retry loop');
+  p.autosave(); // a refresh without an edit
+  t.mock.timers.tick(AUTOSAVE_MS * 2);
+  await drain();
+  assert.equal(io.puts.length, 1, 'still held: nothing changed');
+  assert.equal(io.toasts.filter(([, k]) => k === 'error').length, 1, 'shown once');
+  assert.equal(p.state, 'dirty');
+
+  ed.set('settings.tagline', 'Edited again');
+  p.autosave();
+  t.mock.timers.tick(AUTOSAVE_MS);
+  assert.equal(io.puts.length, 2, 'the next edit saves again');
+  io.puts[1].reject(new ApiError(400, { error: { code: 'VALIDATION_FAILED', message: 'x', details: { 'settings.tagline': 'Bad.' } } }));
+  await drain();
+  t.mock.timers.tick(AUTOSAVE_MS * 3);
+  await drain();
+  assert.equal(io.puts.length, 2, 'a validation error is held too');
+
+  const manual = p.saveNow(); // Save draft tries again
+  await drain();
+  assert.equal(io.puts.length, 3);
+  io.puts[2].resolve({ version: 2 });
+  await manual;
+  assert.equal(p.state, 'saved');
+  p.leave();
+});
+
+test('a 429 or a server error still retries on the autosave timer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { createPersistence, AUTOSAVE_MS } = await loadP();
+  const { createEditor } = await loadM();
+  const { defaultSite } = await loadC();
+  const { ApiError } = await loadA();
+  const io = fakeIo(defaultSite(), 1);
+  const ed = createEditor(defaultSite());
+  const p = createPersistence(ed, { version: 1, io });
+  ed.set('settings.tagline', 'Retry me');
+  p.autosave();
+  t.mock.timers.tick(AUTOSAVE_MS);
+  io.puts[0].reject(new ApiError(429, { error: { code: 'RATE_LIMITED', message: 'Slow down.' } }));
+  await drain();
+  t.mock.timers.tick(AUTOSAVE_MS);
+  assert.equal(io.puts.length, 2);
+  io.puts[1].reject(new ApiError(500, { error: { code: 'INTERNAL', message: 'x' } }));
+  await drain();
+  t.mock.timers.tick(AUTOSAVE_MS);
+  assert.equal(io.puts.length, 3);
+  io.puts[2].resolve({ version: 2 });
+  await drain();
+  assert.equal(p.state, 'saved');
+  p.leave();
+});
+
+test('a document over the size limit is not sent: a clear message, once, and no retry loop', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { createPersistence, AUTOSAVE_MS } = await loadP();
+  const { createEditor } = await loadM();
+  const { defaultSite } = await loadC();
+  const io = fakeIo(defaultSite(), 1);
+  const ed = createEditor(defaultSite());
+  const p = createPersistence(ed, { version: 1, io });
+  ed.set('settings.tagline', '€'.repeat(340000)); // about 1.02 MB of UTF-8
+  p.autosave();
+  t.mock.timers.tick(AUTOSAVE_MS);
+  await drain();
+  assert.equal(io.puts.length, 0, 'never sent');
+  const errors = io.toasts.filter(([, k]) => k === 'error');
+  assert.equal(errors.length, 1);
+  assert.match(errors[0][0], /too large to save/i);
+  assert.match(errors[0][0], /1 MB/);
+  t.mock.timers.tick(AUTOSAVE_MS * 4);
+  p.autosave();
+  t.mock.timers.tick(AUTOSAVE_MS * 4);
+  await drain();
+  assert.equal(io.toasts.filter(([, k]) => k === 'error').length, 1, 'shown once until the next edit');
+  assert.equal(await p.save(), false);
+  assert.equal(io.puts.length, 0);
+  assert.equal(p.state, 'dirty');
+  ed.set('settings.tagline', 'Short again');
+  p.autosave();
+  t.mock.timers.tick(AUTOSAVE_MS);
+  assert.equal(io.puts.length, 1, 'a smaller document is sent');
+  io.puts[0].resolve({ version: 2 });
+  await drain();
+  p.leave();
+});
+
+/** A fake server for publish: the changes and validate GETs wait until released. */
+function publishIo(serverDoc) {
+  const io = fakeIo(serverDoc, 1);
+  const gets = [];
+  io.get = (path) => { io.log.push(`get ${path}`); const d = deferred(); gets.push({ path, ...d }); return d.promise; };
+  io.gets = gets;
+  const answer = () => {
+    for (const g of gets.splice(0)) g.resolve(g.path.endsWith('/changes') ? { isEmpty: true, changes: [] } : { errors: {}, warnings: [] });
+  };
+  return { io, answer };
+}
+
+test('Save draft is blocked while the publish dialog is being prepared or open', async () => {
+  const { createPersistence } = await loadP();
+  const { createEditor } = await loadM();
+  const { defaultSite } = await loadC();
+  const { io, answer } = publishIo(defaultSite());
+  const ed = createEditor(defaultSite());
+  const p = createPersistence(ed, { version: 5, publishedRevisionId: 1, io });
+  const publishing = p.publish();
+  await tick();
+  assert.equal(io.gets.length, 2, 'changes and validate requested');
+  ed.set('settings.tagline', 'Typed while the summary loads');
+  await p.saveNow();
+  assert.equal(io.puts.length, 0, 'Save draft does not move the version under the review');
+  assert.ok(io.toasts.some(([m]) => /publish/i.test(m)), 'the person is told why');
+  answer();
+  await publishing;
+  assert.equal(io.dialogs.filter((d) => d.title === 'Publish the website').length, 0, 'the edit made during loading stops the review');
+  p.leave();
+});
+
+test('publish aborts with a message when the version moved while the summary loaded', async () => {
+  const { createPersistence } = await loadP();
+  const { createEditor } = await loadM();
+  const { defaultSite } = await loadC();
+  const { io, answer } = publishIo(defaultSite());
+  const ed = createEditor(defaultSite());
+  const p = createPersistence(ed, { version: 5, publishedRevisionId: 1, io });
+  const publishing = p.publish();
+  await tick();
+  // A save that is not the Save draft button (for example "Keep my version") lands meanwhile.
+  const saving = p.save({ force: true });
+  io.puts[0].resolve({ version: 6 });
+  await saving;
+  assert.equal(p.version, 6);
+  answer();
+  await publishing;
+  assert.equal(io.dialogs.filter((d) => d.title === 'Publish the website').length, 0, 'no dialog for a version nobody reviewed');
+  assert.ok(io.toasts.some(([m, k]) => k === 'error' && /changed while the summary loaded/.test(m)));
+
+  // Opened again with nothing moving, the dialog reviews the current version.
+  const again = p.publish();
+  await tick();
+  answer();
+  await again;
+  const dlg = io.dialogs.find((d) => d.title === 'Publish the website');
+  assert.ok(dlg);
+  p.leave();
+});

@@ -274,6 +274,12 @@ function checkLinks(value, path, pageIds, sectionIdsHere, allSectionIds, errors)
   }
 }
 
+const utf8 = new TextEncoder();
+/** Size of the serialised document in UTF-8 bytes, the unit LIMITS.docBytes is counted in (what is sent and stored). */
+export function documentBytes(doc) {
+  return utf8.encode(JSON.stringify(doc)).length;
+}
+
 /**
  * Validates a whole site document. Never throws.
  * Returns { ok, errors: { [dottedPath]: message }, value } where `value` is the cleaned document when ok.
@@ -284,7 +290,7 @@ export function validateDocument(doc, opts = {}) {
   try {
     const methods = opts.paymentMethods || PAYMENT_METHODS;
     if (!isPlain(doc)) { errors._ = 'The site document must be an object.'; return { ok: false, errors, value: undefined }; }
-    if (JSON.stringify(doc).length > LIMITS.docBytes) {
+    if (documentBytes(doc) > LIMITS.docBytes) {
       errors._ = 'The site document is larger than 1 MB.';
       return { ok: false, errors, value: undefined };
     }

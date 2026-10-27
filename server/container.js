@@ -43,6 +43,7 @@ function buildContainer(config) {
     : new SqlRateLimiter({ db, prefix, windowMs, max }));
   const limiters = {
     api: shared('api:', 60000, config.apiRateLimit || 600),
+    media: shared('media:', 60000, config.mediaRateLimit || 3000),
     ipFails: shared('lf:', 15 * 60000, 20),
     idFails: shared('lid:', 15 * 60000, 8),
     registrations: shared('reg:', 3600000, 10),
