@@ -1,24 +1,26 @@
 // Website: the live visual editor (superadmin). Ties together the preview frame (/site/preview.html,
 // driven only by postMessage), the document model (site/model.js), the settings panels
-// (site/panel.js) and the draft / publish API. The draft lives only on the server: it is saved
-// explicitly or 3 s after the last change, and nothing is ever overwritten silently.
+// (site/panel.js) and the draft / publish API (site/persist.js, shared with the other site screens).
+// The draft lives only on the server: it is saved explicitly or 3 s after the last change, and
+// nothing is ever overwritten silently.
 //
 // Panels read section and page indexes when they are built, so the open panel is rebuilt after
 // every structural change (insert, move, duplicate, remove, hide, page operations, undo, redo,
 // reload), but not after plain field edits, which would lose the focus.
+//
+// `#/website?page=<id>&select=<sectionId>|<path>` opens that page and selects that field (see parseTarget).
 
-import { h, mount, clear, fmtDateTime } from '../../core/dom.js';
-import { get, put, post, ApiError, describeError } from '../../core/api.js';
-import { openDialog, confirmDialog, toast, toastError } from '../../core/ui.js';
-import { SECTION_TYPES, SYSTEM_PAGES, siteDiff, diffSummary } from '../../site/content/index.js';
+import { h, mount, clear } from '../../core/dom.js';
+import { get } from '../../core/api.js';
+import { openDialog, confirmDialog, toast } from '../../core/ui.js';
+import { SECTION_TYPES, SYSTEM_PAGES } from '../../site/content/index.js';
 import { createEditor } from '../site/model.js';
 import { sectionPanel, pagePanel, sitePanel } from '../site/panel.js';
 import { pickMedia } from '../site/mediaPicker.js';
 import { DEVICES, previewCanvas } from '../site/canvas.js';
+import { createPersistence, persistControls, watchLeave, settled } from '../site/persist.js';
 
-const AUTOSAVE_MS = 3000;
 const RENDER_MS = 150;
-const STATUS = { saved: 'Saved', dirty: 'Unsaved changes', saving: 'Saving…', conflict: 'Conflict' };
 const CATEGORIES = [['content', 'Content'], ['media', 'Pictures and video'], ['social', 'People and proof'], ['commerce', 'Menu and prices']];
 const FIXED_TYPES = new Set(Object.values(SYSTEM_PAGES).map((p) => p.fixed).filter(Boolean));
 
@@ -28,41 +30,35 @@ function rowLabel(s) {
   return typeof head === 'string' && head ? `${typeLabel(s)} — ${head}` : typeLabel(s);
 }
 const isTextTarget = (el) => el instanceof Element && (el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]') !== null);
-const summaryList = (diff) => {
-  const text = diffSummary(diff);
-  return h('ul', { class: 'se-change-list' }, text.split('; ').map((t) => h('li', null, t)));
-};
 
 export default {
   id: 'website', title: 'Website', requires: ['site', 'view'],
   async render({ can }) {
+    await settled(); // a save sent by the screen just left lands before the draft is read
     const first = await get('/api/m/site/draft');
-    return buildEditor(first, { canEdit: can('site', 'update') });
+    return buildEditor(first, { canEdit: can('site', 'update'), target: parseTarget(location.hash) });
   },
 };
 
-function buildEditor(first, { canEdit }) {
-  let version = first.version;
-  let publishedRevisionId = first.publishedRevisionId;
+function buildEditor(first, { canEdit, target }) {
   let device = 'desktop';
   let pageId = null;
   let selected = null; // { sectionId, path } shown in the frame
   let panelMode = { kind: 'none' }; // section | page | site | none
-  let conflict = false;
-  let saving = null; // the running save, a Promise<boolean>
-  let autoTimer = null;
   let renderTimer = null;
   let frameReady = false;
   let dragId = null;
-  let publishing = false; // the publish dialog is open: autosave waits, so the reviewed version cannot move
-  let forcePending = false; // "Keep my version" chosen: the next save sends the document even when it is not dirty
-  let disposed = false; // the editor has left the page: nothing is scheduled any more
 
   const editor = createEditor(first.document, { onChange: () => changed() });
+  const persist = createPersistence(editor, {
+    version: first.version, publishedRevisionId: first.publishedRevisionId, canEdit,
+    onState: (state) => controls.setState(state),
+    onLoaded: () => { if (!page()) pageId = homeId(); openPanel(panelMode); sendRender(); },
+  });
+  const controls = persistControls(persist);
 
   // ---------- elements ----------
   const root = h('div', { class: 'site-editor se-editor' });
-  const statusEl = h('span', { class: 'se-status', role: 'status', 'aria-live': 'polite', 'data-state': 'saved' }, STATUS.saved);
   const pagePick = h('select', { id: 'se-page', class: 'se-page-pick', onChange: () => showPage(pagePick.value) });
   const undoBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', title: 'Undo (Ctrl+Z)', onClick: () => undo() }, 'Undo');
   const redoBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', title: 'Redo (Ctrl+Shift+Z)', onClick: () => redo() }, 'Redo');
@@ -70,15 +66,12 @@ function buildEditor(first, { canEdit }) {
     type: 'button', class: 'btn btn-ghost btn-sm se-device', 'data-device': key, 'aria-pressed': String(key === device), onClick: () => setDevice(key),
   }, label));
   const previewBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-pressed': 'false', onClick: () => togglePreview() }, 'Preview');
-  const saveBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', disabled: !canEdit, onClick: () => saveNow() }, 'Save draft');
-  const publishBtn = h('button', { type: 'button', class: 'btn btn-primary btn-sm', disabled: !canEdit, onClick: () => publishFlow() }, 'Publish');
-  const discardBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm se-danger', disabled: !canEdit, onClick: () => discardFlow() }, 'Discard');
 
   const toolbar = h('div', { class: 'se-toolbar', role: 'toolbar', 'aria-label': 'Website editor' },
     h('div', { class: 'se-tool-group' }, h('label', { for: 'se-page', class: 'se-tool-label' }, 'Page'), pagePick),
     h('div', { class: 'se-tool-group', role: 'group', 'aria-label': 'Device' }, deviceBtns),
     h('div', { class: 'se-tool-group' }, undoBtn, redoBtn),
-    h('div', { class: 'se-tool-group se-tool-end' }, statusEl, saveBtn, previewBtn, publishBtn, discardBtn));
+    h('div', { class: 'se-tool-group se-tool-end' }, controls.statusEl, controls.saveBtn, previewBtn, controls.publishBtn, controls.discardBtn));
 
   const structure = h('ol', { class: 'se-structure', 'aria-label': 'Sections of this page' });
   const left = h('aside', { class: 'se-left', 'aria-label': 'Page structure' },
@@ -103,20 +96,6 @@ function buildEditor(first, { canEdit }) {
     try { return fn(); } catch (e) { toast(e?.message || 'That change could not be made.', 'error'); return undefined; }
   }
 
-  function setStatus(state) {
-    statusEl.textContent = STATUS[state];
-    statusEl.setAttribute('data-state', state);
-  }
-  const unsaved = () => editor.dirty || forcePending;
-  const currentStatus = () => (conflict ? 'conflict' : saving ? 'saving' : unsaved() ? 'dirty' : 'saved');
-
-  /** Autosave 3 s after the last change, unless a conflict, the publish dialog or leaving the page holds it. */
-  function scheduleAutosave() {
-    clearTimeout(autoTimer);
-    if (disposed || publishing || conflict || !canEdit || !unsaved()) return;
-    autoTimer = setTimeout(() => { save(); }, AUTOSAVE_MS);
-  }
-
   function refreshTools() {
     undoBtn.disabled = !editor.canUndo;
     redoBtn.disabled = !editor.canRedo;
@@ -137,8 +116,7 @@ function buildEditor(first, { canEdit }) {
     renderStructure();
     refreshTools();
     refreshPagePicker();
-    setStatus(currentStatus());
-    scheduleAutosave();
+    persist.autosave();
   }
 
   /** A structural change: the open panel is rebuilt so its indexes are current. */
@@ -191,6 +169,17 @@ function buildEditor(first, { canEdit }) {
       renderStructure();
       highlight('', path);
     }
+  }
+
+  /** Opens what a `#/website?page=…&select=…` link names (from the Content screen). Unknown ids are ignored. */
+  function openTarget({ pageId: pid, sectionId, path }) {
+    const owner = sectionId ? editor.doc.pages.find((p) => p.sections.some((s) => s.id === sectionId)) : null;
+    const pageAt = sectionId === '' && /^pages\.\d+(\.|$)/.test(path) ? editor.doc.pages[Number(path.split('.')[1])] : null;
+    const show = owner || pageAt || editor.page(pid);
+    if (show) showPage(show.id);
+    if (owner) { if (path) selectFromFrame(sectionId, path); else selectRow(sectionId); }
+    else if (pageAt) openPanel({ kind: 'page' }, path);
+    else if (sectionId === '' && path) selectFromFrame('', path);
   }
 
   // ---------- panels ----------
@@ -345,212 +334,6 @@ function buildEditor(first, { canEdit }) {
     dlg = openDialog({ title: 'Add a section', wide: true, body: h('div', { class: 'site-editor se-library' }, groups), actions: [{ label: 'Cancel' }] });
   }
 
-  // ---------- saving ----------
-  /**
-   * PUT the document. Only one save runs at a time. `force` (or a pending "Keep my version") sends the
-   * document even when nothing changed locally, so the server copy is replaced as the person chose.
-   */
-  function save({ force = false } = {}) {
-    clearTimeout(autoTimer);
-    if (!canEdit || conflict) return Promise.resolve(false);
-    if (saving) return saving.then(() => (unsaved() || force ? save({ force }) : true));
-    const push = force || forcePending;
-    if (!editor.dirty && !push) { setStatus(currentStatus()); return Promise.resolve(true); }
-    const snapshot = JSON.stringify(editor.doc);
-    saving = (async () => {
-      setStatus('saving');
-      try {
-        const r = await put('/api/m/site/draft', { document: JSON.parse(snapshot), baseVersion: version });
-        version = r.version;
-        forcePending = false;
-        // Edits made while the request ran stay unsaved; the next autosave sends them.
-        if (JSON.stringify(editor.doc) === snapshot) editor.markSaved();
-        return true;
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 409 && e.code === 'DRAFT_CONFLICT') { conflict = true; conflictDialog(e.details, 'save'); }
-        else toastError(e);
-        return false;
-      } finally {
-        saving = null;
-        setStatus(currentStatus());
-        scheduleAutosave();
-      }
-    })();
-    return saving;
-  }
-  async function saveNow() {
-    conflict = false; // an explicit save tries again, and shows the conflict again if it still stands
-    const ok = await save();
-    if (ok && !unsaved()) toast('Draft saved');
-  }
-
-  async function loadDraft() {
-    const d = await get('/api/m/site/draft');
-    version = d.version;
-    publishedRevisionId = d.publishedRevisionId;
-    conflict = false;
-    forcePending = false;
-    clearTimeout(autoTimer);
-    editor.replaceDocument(d.document);
-    if (!page()) pageId = homeId();
-    openPanel(panelMode);
-    setStatus(currentStatus());
-    sendRender();
-  }
-
-  /** `source` is what the server refused: a 'save' or a 'discard'. */
-  function conflictDialog(details = {}, source = 'save') {
-    setStatus('conflict');
-    const when = details?.updatedAt ? ` on ${fmtDateTime(details.updatedAt)}` : '';
-    const newer = `Someone saved a newer draft${when} (version ${details?.version ?? '?'}), perhaps in another tab.`;
-    const intro = source === 'discard' ? `Nothing was discarded. ${newer}` : `${newer} Your changes here were not saved.`;
-    const advice = source === 'discard'
-      ? 'Load the newer draft to look at it before you discard anything, or keep the version shown in this tab and save it over the newer one after you have seen what differs.'
-      : 'Load the newer draft to continue from it, or keep your version and save it over the newer one after you have seen what differs.';
-    openDialog({
-      title: 'The draft was changed elsewhere',
-      body: [h('p', null, intro), h('p', null, advice)],
-      actions: [
-        { label: 'Load the newer draft', onClick: async () => {
-          const ok = await confirmDialog({ title: 'Load the newer draft?', message: 'What this tab shows now, and any unsaved changes in it, will be replaced.', confirmLabel: 'Load it', danger: true });
-          if (!ok) return false;
-          await loadDraft();
-          toast('The newer draft is loaded');
-          return true;
-        } },
-        { label: 'Keep my version', kind: 'btn-primary', onClick: async () => {
-          const server = await get('/api/m/site/draft');
-          const diff = siteDiff(server.document, editor.doc);
-          const ok = await confirmDialog({
-            title: 'Keep my version?',
-            message: diff.isEmpty ? 'Your version matches the newer draft. Saving it records it as the latest draft.' : 'Saving your version replaces the newer draft. These are the differences it overwrites:',
-            confirmLabel: 'Save my version', danger: !diff.isEmpty,
-            extra: diff.isEmpty ? null : h('div', { class: 'site-editor' }, summaryList(diff)),
-          });
-          if (!ok) return false;
-          version = server.version;
-          publishedRevisionId = server.publishedRevisionId;
-          conflict = false;
-          forcePending = true; // shows "Unsaved changes" until the PUT succeeds
-          await save({ force: true });
-          return true;
-        } },
-      ],
-    });
-  }
-
-  // ---------- publish and discard ----------
-  /** Save what is pending. False when something stays unsaved (a conflict, an error, or edits during the save). */
-  async function flush() {
-    clearTimeout(autoTimer);
-    if (saving) await saving;
-    if (conflict) { toast('Resolve the draft conflict first.', 'error'); return false; }
-    if (unsaved() && !(await save())) return false;
-    if (unsaved()) { toast('Some changes are still being saved. Try publishing again in a moment.', 'error'); return false; }
-    return true;
-  }
-
-  async function publishFlow() {
-    if (publishing) return;
-    publishing = true; // holds autosave from here until the dialog closes
-    let opened = false;
-    try {
-      if (!(await flush())) return;
-      let changes; let check;
-      try { [changes, check] = await Promise.all([get('/api/m/site/changes'), get('/api/m/site/validate')]); } catch (e) { toastError(e); return; }
-      if (unsaved()) { toast('The draft changed while the summary loaded. Open Publish again to review it.', 'error'); return; }
-      // Exactly the draft the summary describes: if it moves, the server answers DRAFT_CHANGED.
-      const reviewedVersion = version;
-      const expectedRevisionId = publishedRevisionId;
-      opened = true;
-      publishDialog({ changes, check, reviewedVersion, expectedRevisionId });
-    } finally {
-      if (!opened) { publishing = false; scheduleAutosave(); }
-    }
-  }
-
-  function publishDialog({ changes, check, reviewedVersion, expectedRevisionId }) {
-    const errors = Object.entries(check.errors || {});
-    const warnings = Array.isArray(check.warnings) ? check.warnings : [];
-    const anywayId = 'se-publish-anyway';
-    const anyway = warnings.length ? h('input', { type: 'checkbox', id: anywayId }) : null;
-    const note = h('input', { type: 'text', id: 'se-publish-note', maxlength: 500 });
-    const problem = h('div', { class: 'se-publish-problem', role: 'alert' });
-    const bodyEl = h('div', { class: 'site-editor se-publish' },
-      h('div', { class: 'se-publish-summary' },
-        h('h3', null, 'What changes'),
-        changes.isEmpty ? h('p', null, 'Nothing has changed since the last publish.') : summaryList(changes)),
-      errors.length ? h('div', { class: 'alert alert-error' },
-        h('strong', null, 'Fix these before publishing:'),
-        h('ul', null, errors.map(([path, msg]) => h('li', null, `${path === '_' ? '' : `${path}: `}${msg}`)))) : null,
-      warnings.length ? h('div', { class: 'alert alert-warn' },
-        h('strong', null, 'Worth checking:'),
-        h('ul', null, warnings.map((w) => h('li', null, w.message))),
-        h('div', { class: 'field field-check' }, anyway, h('label', { for: anywayId }, 'Publish anyway'))) : null,
-      h('div', { class: 'field' }, h('label', { for: 'se-publish-note' }, 'Note (optional)'), note),
-      problem);
-
-    const dlg = openDialog({
-      title: 'Publish the website',
-      body: bodyEl,
-      onClose: () => { publishing = false; scheduleAutosave(); },
-      actions: [
-        { label: 'Cancel' },
-        { label: 'Publish now', kind: 'btn-primary', onClick: async () => {
-          clear(problem);
-          if (errors.length) { problem.append(h('p', null, 'The draft has errors. Fix them, then publish.')); return false; }
-          if (anyway && !anyway.checked) { problem.append(h('p', null, 'Tick "Publish anyway" to publish despite the warnings.')); return false; }
-          try {
-            const r = await post('/api/m/site/publish', { draftVersion: reviewedVersion, expectedRevisionId, confirm: true, note: note.value.trim() || undefined });
-            // Publishing rebases the draft in the same transaction: its version moves on by exactly one
-            // and it now rests on the new revision. Both follow from the 200, so no second request
-            // (which could fail and leave a stale version behind) is needed.
-            if (version === reviewedVersion) version = reviewedVersion + 1;
-            publishedRevisionId = r.revisionId;
-            toast(`Published version ${r.versionNo}`);
-            return true;
-          } catch (e) {
-            explainPublishError(e, problem, dlg);
-            return false;
-          }
-        } },
-      ],
-    });
-    if (errors.length) dlg.el.querySelector('.dlg-foot .btn-primary')?.setAttribute('aria-disabled', 'true');
-  }
-
-  function explainPublishError(e, problem, dlg) {
-    const reload = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: async () => {
-      const ok = !unsaved() || await confirmDialog({ title: 'Reload the draft?', message: 'Unsaved changes in this tab will be lost.', confirmLabel: 'Reload', danger: true });
-      if (!ok) return;
-      try { await loadDraft(); dlg.close(); } catch (x) { toastError(x); }
-    } }, 'Reload the draft');
-    let text;
-    if (e instanceof ApiError && e.code === 'DRAFT_CHANGED') text = 'The draft changed after this dialog opened (perhaps in another tab). Reload it and review the changes before publishing.';
-    else if (e instanceof ApiError && e.code === 'PUBLISH_CONFLICT') text = 'Someone published a newer version since you started editing. Reload the draft to see the current state.';
-    else if (e instanceof ApiError && e.status === 400) text = `The draft cannot be published: ${describeError(e)}`;
-    else text = describeError(e);
-    mount(problem, h('div', { class: 'alert alert-error' }, h('p', null, text), e instanceof ApiError && e.status === 409 ? reload : null));
-  }
-
-  async function discardFlow() {
-    clearTimeout(autoTimer);
-    if (saving) await saving;
-    const ok = await confirmDialog({
-      title: 'Discard the draft?', message: 'Every change since the last publish is thrown away and the draft goes back to the live website. This cannot be undone.',
-      confirmLabel: 'Discard changes', danger: true,
-    });
-    if (!ok) { scheduleAutosave(); return; }
-    try {
-      clearTimeout(autoTimer);
-      await post('/api/m/site/draft/discard', { baseVersion: version, confirm: true });
-      await loadDraft();
-      toast('The draft now matches the live website');
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409 && e.code === 'DRAFT_CONFLICT') { conflict = true; conflictDialog(e.details, 'discard'); } else { toastError(e); scheduleAutosave(); }
-    }
-  }
-
   // ---------- window listeners (removed when the editor leaves the page) ----------
   function onKey(e) {
     if (!root.isConnected) return;
@@ -559,28 +342,16 @@ function buildEditor(first, { canEdit }) {
     if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
     else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); }
   }
-  function onBeforeUnload(e) {
-    if (!root.isConnected) return;
-    if (unsaved() || saving) { e.preventDefault(); e.returnValue = ''; }
-  }
-  function onHash() {
-    if (location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] === 'website') return;
-    // Leaving for another console screen: send pending edits once, then let go of the window.
-    // `disposed` stops that save (and anything else) from scheduling more work.
-    disposed = true;
-    clearTimeout(autoTimer);
+  // Leaving for another console screen (or the same one again): persist sends pending edits once and
+  // schedules nothing more; the beforeunload prompt is persist's too.
+  watchLeave(root, persist, 'website', () => {
     clearTimeout(renderTimer);
-    if (unsaved() && !conflict && canEdit) save();
     view.dispose();
     window.removeEventListener('message', onMessage);
     window.removeEventListener('keydown', onKey);
-    window.removeEventListener('beforeunload', onBeforeUnload);
-    window.removeEventListener('hashchange', onHash);
-  }
+  });
   window.addEventListener('message', onMessage);
   window.addEventListener('keydown', onKey);
-  window.addEventListener('beforeunload', onBeforeUnload);
-  window.addEventListener('hashchange', onHash);
 
   // ---------- start ----------
   pageId = homeId();
@@ -588,6 +359,28 @@ function buildEditor(first, { canEdit }) {
   renderStructure();
   refreshTools();
   openPanel({ kind: 'none' });
-  if (!canEdit) setStatus('saved');
+  if (!canEdit) controls.setState('saved');
+  if (target) openTarget(target);
   return root;
+}
+
+/**
+ * `#/website?page=<pageId>&select=<sectionId>|<path>`: the page to open and the field to select.
+ * `path` is relative to the section's settings (or starts with `style.`), as the preview frame names
+ * fields; with an empty sectionId it is a full document path (site settings, or `pages.N.…` page settings).
+ */
+export function parseTarget(hash) {
+  const q = String(hash || '').split('?')[1];
+  if (!q) return null;
+  const params = new URLSearchParams(q);
+  const pageId = params.get('page') || '';
+  const select = params.get('select');
+  let sectionId = null; let path = '';
+  if (select !== null) {
+    const bar = select.indexOf('|');
+    sectionId = bar < 0 ? select : select.slice(0, bar);
+    path = bar < 0 ? '' : select.slice(bar + 1);
+  }
+  if (!pageId && sectionId === null) return null;
+  return { pageId, sectionId, path };
 }
