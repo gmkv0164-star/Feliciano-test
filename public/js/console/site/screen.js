@@ -15,6 +15,11 @@ import { toast } from '../../core/ui.js';
 import { createEditor } from './model.js';
 import { createPersistence, persistControls, watchLeave, settled } from './persist.js';
 
+/** Runs a model operation; its user-readable error becomes a toast instead of a thrown error. */
+export function run(fn) {
+  try { return fn(); } catch (e) { toast(e?.message || 'That change could not be made.', 'error'); return undefined; }
+}
+
 export async function siteScreen({ moduleId, title, className = '', can, build }) {
   await settled(); // a save sent by the screen just left lands before the draft is read
   const first = await get('/api/m/site/draft');
@@ -44,15 +49,11 @@ export async function siteScreen({ moduleId, title, className = '', can, build }
   const root = h('div', { class: `site-editor se-screen ${className}`.trim() });
   mount(root, toolbar, body);
 
-  /** Run a model operation; its user-readable error becomes a toast instead of a thrown error. */
-  function run(fn) {
-    try { return fn(); } catch (e) { toast(e?.message || 'That change could not be made.', 'error'); return undefined; }
-  }
-
   view = build({ editor, persist, canEdit, body, run });
   watchLeave(root, persist, moduleId, () => view.cleanup?.());
   view.rebuild();
   refreshTools();
   if (!canEdit) controls.setState('saved');
+  persist.resumeCarried();
   return root;
 }

@@ -1,6 +1,6 @@
 import { h, money, num, todayKey, fmtDateTime } from '../../core/dom.js';
 import { get } from '../../core/api.js';
-import { dataTable, statusBadge, badge, empty } from '../../core/ui.js';
+import { dataTable, statusBadge, badge, empty, errorBox } from '../../core/ui.js';
 import { kpi, section } from '../common.js';
 
 export default {
@@ -18,7 +18,7 @@ export default {
     const short = P ? P.requirements.filter((r) => r.shortage > 0).length : 0;
     return h('div', { class: 'stack' },
       h('p', { class: 'lead-sm' }, `Welcome, ${me.displayName}.`),
-      W ? websiteCard(W) : null,
+      W ? websiteCard(W) : site.status === 'rejected' ? websiteError(site.reason) : null,
       P ? section("Today's kitchen", h('div', { class: 'kpis' }, kpi('Orders to cook / pack', P.summary.orders), kpi('Party trays', P.summary.trays), kpi('Meal packs', P.summary.mealPacks), kpi('Servings', P.summary.totalServings), kpi('Ingredient shortages', short, short ? 'See Production' : 'None'), kpi('Awaiting confirmation', P.ordersAwaitingConfirmation)),
         h('p', null, h('a', { href: '#/production' }, 'Open today\u2019s production sheet \u2192'))) : null,
       S ? section('Sales', h('div', { class: 'kpis' }, kpi('Today', money(S.today.revenue), `Gross ${money(S.today.grossProfit)}`), kpi('This week', money(S.thisWeek.revenue), `Gross ${money(S.thisWeek.grossProfit)}`), kpi('This month', money(S.thisMonth.revenue), `Gross ${money(S.thisMonth.grossProfit)}`), kpi('Net profit estimate (30 days)', money(S.period.netProfitEstimate))),
@@ -28,15 +28,29 @@ export default {
   },
 };
 
-/** The live revision, whether the draft differs from it, and the media count (superadmin). */
+/**
+ * The live revision, whether the draft differs from it, and the media count (superadmin). The live
+ * revision is the one the draft's publishedRevisionId names (isCurrent in the list), fetched on its
+ * own when it is not among the newest revisions.
+ */
 async function websiteStatus(can) {
-  const [revs, changes, media] = await Promise.all([
-    get('/api/m/site/revisions', { pageSize: 1 }),
+  const [draft, revs, changes, media] = await Promise.all([
+    get('/api/m/site/draft'),
+    get('/api/m/site/revisions', { pageSize: 25 }),
     get('/api/m/site/changes'),
     can('media', 'view') ? get('/api/m/media', { pageSize: 1 }).catch(() => null) : null,
   ]);
-  const live = revs.rows.find((r) => r.isCurrent) || revs.rows[0] || null;
+  const liveId = draft.publishedRevisionId;
+  let live = revs.rows.find((r) => r.isCurrent) || null;
+  if (!live && liveId) live = await get(`/api/m/site/revisions/${encodeURIComponent(liveId)}`);
   return { live, unpublished: changes.isEmpty === false, mediaTotal: media ? media.total : null };
+}
+
+/** The card stays, with the reason, when the website status cannot be read. */
+function websiteError(e) {
+  return h('div', { class: 'site-card' }, section('Website',
+    h('p', null, 'The website status could not be loaded.'), errorBox(e),
+    h('p', null, h('a', { href: '#/website' }, 'Open the website editor →'))));
 }
 
 function websiteCard({ live, unpublished, mediaTotal }) {

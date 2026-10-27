@@ -143,7 +143,7 @@ export function pagePanel(editor, pageId, { pickMedia = libraryPicker, focusPath
     const p = editor.page(pageId);
     if (!p) return;
     if (editor.doc.settings.homepageId === pageId) { append(homeArea, note('This page is the homepage.')); return; }
-    if (p.kind !== 'content' || p.status !== 'published') return;
+    if (p.status !== 'published') return;
     const err = h('div', { class: 'field-error', role: 'alert' });
     append(homeArea, h('button', {
       type: 'button', class: 'btn btn-ghost btn-sm', 'data-path': 'settings.homepageId',

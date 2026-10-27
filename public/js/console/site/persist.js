@@ -26,15 +26,41 @@ export const AUTOSAVE_MS = 3000;
 export const STATUS = { saved: 'Saved', dirty: 'Unsaved changes', saving: 'Saving…', conflict: 'Conflict' };
 
 const inflight = new Set();
-/** Resolves when every save currently running (in any screen) has finished, whatever its outcome. */
-export function settled() { return Promise.allSettled([...inflight]).then(() => undefined); }
+const track = (promise) => { inflight.add(promise); promise.finally(() => inflight.delete(promise)); return promise; };
+
+/**
+ * Resolves when every save running in any screen has finished, whatever its outcome. It first lets one
+ * macrotask pass, so a save started by a hashchange listener in the same event is already counted.
+ */
+export function settled() {
+  return new Promise((resolve) => { setTimeout(resolve, 0); })
+    .then(() => Promise.allSettled([...inflight]))
+    .then(() => undefined);
+}
+
+// Every persistence whose screen is on the page. The console shell draws a new screen on every hash
+// change (its listener is added after this module is imported, so this one runs first): each live
+// screen starts its leave-save here, synchronously, before the next screen can read the draft.
+const live = new Set();
+/** Starts the leave-save of every screen on the page (what a hash change does). */
+export function leaveAll() { for (const p of [...live]) p.leave(); }
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('hashchange', leaveAll);
+
+// A save sent while its screen was leaving that the server refused (a conflict) or that failed. The
+// next screen to open takes it over (resumeCarried), so those edits are shown again, never dropped.
+let carried = null;
+/** Test hook: what a leaving screen could not save, if anything. */
+export const carriedSave = () => carried;
+
+const REAL_IO = { get, put, post, openDialog, confirmDialog, toast, toastError };
 
 export const summaryList = (diff) => {
   const text = diffSummary(diff);
   return h('ul', { class: 'se-change-list' }, text.split('; ').map((t) => h('li', null, t)));
 };
 
-export function createPersistence(editor, { version: v0, publishedRevisionId: r0, canEdit = true, onState = () => {}, onLoaded = () => {} } = {}) {
+export function createPersistence(editor, { version: v0, publishedRevisionId: r0, canEdit = true, onState = () => {}, onLoaded = () => {}, io: ioIn } = {}) {
+  const io = { ...REAL_IO, ...(ioIn || {}) }; // `io` lets the unit tests stand in for the API and the dialogs
   let version = v0;
   let publishedRevisionId = r0;
   let conflict = false;
@@ -61,22 +87,29 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
   function save({ force = false } = {}) {
     clearTimeout(autoTimer);
     if (!canEdit || conflict) return Promise.resolve(false);
-    if (saving) return saving.then(() => (unsaved() || force ? save({ force }) : true));
+    if (saving) return track(saving.then(() => (unsaved() || force ? save({ force }) : true)));
     const push = force || forcePending;
     if (!editor.dirty && !push) { refresh(); return Promise.resolve(true); }
     const snapshot = JSON.stringify(editor.doc);
+    const sentVersion = version;
     saving = (async () => {
       setStatus('saving');
       try {
-        const r = await put('/api/m/site/draft', { document: JSON.parse(snapshot), baseVersion: version });
+        const r = await io.put('/api/m/site/draft', { document: JSON.parse(snapshot), baseVersion: version });
         version = r.version;
         forcePending = false;
         // Edits made while the request ran stay unsaved; the next autosave sends them.
         if (JSON.stringify(editor.doc) === snapshot) editor.markSaved();
         return true;
       } catch (e) {
-        if (e instanceof ApiError && e.status === 409 && e.code === 'DRAFT_CONFLICT') { conflict = true; if (!disposed) conflictDialog(e.details, 'save'); }
-        else toastError(e);
+        const isConflict = e instanceof ApiError && e.status === 409 && e.code === 'DRAFT_CONFLICT';
+        if (disposed) {
+          // The screen is gone: the next one shows these edits again (see resumeCarried).
+          carried = { document: JSON.parse(snapshot), baseVersion: sentVersion, conflict: isConflict, details: isConflict ? e.details : null };
+          if (isConflict) conflict = true;
+          if (!isConflict) io.toastError(e);
+        } else if (isConflict) { conflict = true; conflictDialog(e.details, 'save'); }
+        else io.toastError(e);
         return false;
       } finally {
         saving = null;
@@ -84,20 +117,17 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
         scheduleAutosave();
       }
     })();
-    const mine = saving;
-    inflight.add(mine);
-    mine.finally(() => inflight.delete(mine));
-    return mine;
+    return track(saving);
   }
 
   async function saveNow() {
     conflict = false; // an explicit save tries again, and shows the conflict again if it still stands
     const ok = await save();
-    if (ok && !unsaved()) toast('Draft saved');
+    if (ok && !unsaved()) io.toast('Draft saved');
   }
 
   async function loadDraft() {
-    const d = await get('/api/m/site/draft');
+    const d = await io.get('/api/m/site/draft');
     version = d.version;
     publishedRevisionId = d.publishedRevisionId;
     conflict = false;
@@ -117,21 +147,21 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
     const advice = source === 'discard'
       ? 'Load the newer draft to look at it before you discard anything, or keep the version shown in this tab and save it over the newer one after you have seen what differs.'
       : 'Load the newer draft to continue from it, or keep your version and save it over the newer one after you have seen what differs.';
-    openDialog({
+    io.openDialog({
       title: 'The draft was changed elsewhere',
       body: [h('p', null, intro), h('p', null, advice)],
       actions: [
         { label: 'Load the newer draft', onClick: async () => {
-          const ok = await confirmDialog({ title: 'Load the newer draft?', message: 'What this tab shows now, and any unsaved changes in it, will be replaced.', confirmLabel: 'Load it', danger: true });
+          const ok = await io.confirmDialog({ title: 'Load the newer draft?', message: 'What this tab shows now, and any unsaved changes in it, will be replaced.', confirmLabel: 'Load it', danger: true });
           if (!ok) return false;
           await loadDraft();
-          toast('The newer draft is loaded');
+          io.toast('The newer draft is loaded');
           return true;
         } },
         { label: 'Keep my version', kind: 'btn-primary', onClick: async () => {
-          const server = await get('/api/m/site/draft');
+          const server = await io.get('/api/m/site/draft');
           const diff = siteDiff(server.document, editor.doc);
-          const ok = await confirmDialog({
+          const ok = await io.confirmDialog({
             title: 'Keep my version?',
             message: diff.isEmpty ? 'Your version matches the newer draft. Saving it records it as the latest draft.' : 'Saving your version replaces the newer draft. These are the differences it overwrites:',
             confirmLabel: 'Save my version', danger: !diff.isEmpty,
@@ -154,9 +184,9 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
   async function flush() {
     clearTimeout(autoTimer);
     if (saving) await saving;
-    if (conflict) { toast('Resolve the draft conflict first.', 'error'); return false; }
+    if (conflict) { io.toast('Resolve the draft conflict first.', 'error'); return false; }
     if (unsaved() && !(await save())) return false;
-    if (unsaved()) { toast('Some changes are still being saved. Try publishing again in a moment.', 'error'); return false; }
+    if (unsaved()) { io.toast('Some changes are still being saved. Try publishing again in a moment.', 'error'); return false; }
     return true;
   }
 
@@ -167,8 +197,8 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
     try {
       if (!(await flush())) return;
       let changes; let check;
-      try { [changes, check] = await Promise.all([get('/api/m/site/changes'), get('/api/m/site/validate')]); } catch (e) { toastError(e); return; }
-      if (unsaved()) { toast('The draft changed while the summary loaded. Open Publish again to review it.', 'error'); return; }
+      try { [changes, check] = await Promise.all([io.get('/api/m/site/changes'), io.get('/api/m/site/validate')]); } catch (e) { io.toastError(e); return; }
+      if (unsaved()) { io.toast('The draft changed while the summary loaded. Open Publish again to review it.', 'error'); return; }
       // Exactly the draft the summary describes: if it moves, the server answers DRAFT_CHANGED.
       const reviewedVersion = version;
       const expectedRevisionId = publishedRevisionId;
@@ -200,7 +230,7 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
       h('div', { class: 'field' }, h('label', { for: 'se-publish-note' }, 'Note (optional)'), note),
       problem);
 
-    const dlg = openDialog({
+    const dlg = io.openDialog({
       title: 'Publish the website',
       body: bodyEl,
       onClose: () => { publishing = false; scheduleAutosave(); },
@@ -211,13 +241,13 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
           if (errors.length) { problem.append(h('p', null, 'The draft has errors. Fix them, then publish.')); return false; }
           if (anyway && !anyway.checked) { problem.append(h('p', null, 'Tick "Publish anyway" to publish despite the warnings.')); return false; }
           try {
-            const r = await post('/api/m/site/publish', { draftVersion: reviewedVersion, expectedRevisionId, confirm: true, note: note.value.trim() || undefined });
+            const r = await io.post('/api/m/site/publish', { draftVersion: reviewedVersion, expectedRevisionId, confirm: true, note: note.value.trim() || undefined });
             // Publishing rebases the draft in the same transaction: its version moves on by exactly one
             // and it now rests on the new revision. Both follow from the 200, so no second request
             // (which could fail and leave a stale version behind) is needed.
             if (version === reviewedVersion) version = reviewedVersion + 1;
             publishedRevisionId = r.revisionId;
-            toast(`Published version ${r.versionNo}`);
+            io.toast(`Published version ${r.versionNo}`);
             return true;
           } catch (e) {
             explainPublishError(e, problem, dlg);
@@ -231,9 +261,9 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
 
   function explainPublishError(e, problem, dlg) {
     const reload = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onClick: async () => {
-      const ok = !unsaved() || await confirmDialog({ title: 'Reload the draft?', message: 'Unsaved changes in this tab will be lost.', confirmLabel: 'Reload', danger: true });
+      const ok = !unsaved() || await io.confirmDialog({ title: 'Reload the draft?', message: 'Unsaved changes in this tab will be lost.', confirmLabel: 'Reload', danger: true });
       if (!ok) return;
-      try { await loadDraft(); dlg.close(); } catch (x) { toastError(x); }
+      try { await loadDraft(); dlg.close(); } catch (x) { io.toastError(x); }
     } }, 'Reload the draft');
     let text;
     if (e instanceof ApiError && e.code === 'DRAFT_CHANGED') text = 'The draft changed after this dialog opened (perhaps in another tab). Reload it and review the changes before publishing.';
@@ -246,18 +276,18 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
   async function discard() {
     clearTimeout(autoTimer);
     if (saving) await saving;
-    const ok = await confirmDialog({
+    const ok = await io.confirmDialog({
       title: 'Discard the draft?', message: 'Every change since the last publish is thrown away and the draft goes back to the live website. This cannot be undone.',
       confirmLabel: 'Discard changes', danger: true,
     });
     if (!ok) { scheduleAutosave(); return; }
     try {
       clearTimeout(autoTimer);
-      await post('/api/m/site/draft/discard', { baseVersion: version, confirm: true });
+      await io.post('/api/m/site/draft/discard', { baseVersion: version, confirm: true });
       await loadDraft();
-      toast('The draft now matches the live website');
+      io.toast('The draft now matches the live website');
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409 && e.code === 'DRAFT_CONFLICT') { conflict = true; conflictDialog(e.details, 'discard'); } else { toastError(e); scheduleAutosave(); }
+      if (e instanceof ApiError && e.status === 409 && e.code === 'DRAFT_CONFLICT') { conflict = true; conflictDialog(e.details, 'discard'); } else { io.toastError(e); scheduleAutosave(); }
     }
   }
 
@@ -268,12 +298,38 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
   function leave() {
     if (disposed) return;
     disposed = true;
+    live.delete(api);
     clearTimeout(autoTimer);
     if (unsaved() && !conflict && canEdit) save();
   }
 
-  return {
-    save, saveNow, autosave, flush, publish, discard, loadDraft, leave,
+  /**
+   * Called by the host once it is drawn: if the screen left before this one could not save its edits,
+   * they become this screen's document again. After a conflict the same dialog opens (Load the newer
+   * draft / Keep my version); after another failure they are simply unsaved and autosave retries.
+   * Until then, Save draft re-sends them on the base they were made on, so it conflicts again rather
+   * than overwriting the newer draft.
+   */
+  function resumeCarried() {
+    if (!carried || disposed) return false;
+    const c = carried;
+    carried = null;
+    editor.replaceDocument(c.document);
+    version = c.baseVersion;
+    forcePending = true;
+    onLoaded();
+    if (c.conflict) {
+      conflict = true;
+      conflictDialog(c.details || {}, 'save');
+    } else {
+      io.toast('Your last changes were not saved. They are shown here and will be saved again.', 'error');
+    }
+    autosave();
+    return true;
+  }
+
+  const api = {
+    save, saveNow, autosave, flush, publish, discard, loadDraft, leave, resumeCarried,
     get state() { return currentStatus(); },
     get unsaved() { return unsaved(); },
     get busy() { return !!saving; },
@@ -281,6 +337,8 @@ export function createPersistence(editor, { version: v0, publishedRevisionId: r0
     get publishedRevisionId() { return publishedRevisionId; },
     get canEdit() { return canEdit; },
   };
+  live.add(api);
+  return api;
 }
 
 /** The status line and the Save draft / Publish / Discard buttons; `setState` follows onState. */

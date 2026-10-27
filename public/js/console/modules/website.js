@@ -12,13 +12,14 @@
 
 import { h, mount, clear } from '../../core/dom.js';
 import { get } from '../../core/api.js';
-import { openDialog, confirmDialog, toast } from '../../core/ui.js';
+import { openDialog, confirmDialog } from '../../core/ui.js';
 import { SECTION_TYPES, SYSTEM_PAGES } from '../../site/content/index.js';
 import { createEditor } from '../site/model.js';
 import { sectionPanel, pagePanel, sitePanel } from '../site/panel.js';
 import { pickMedia } from '../site/mediaPicker.js';
 import { DEVICES, previewCanvas } from '../site/canvas.js';
 import { createPersistence, persistControls, watchLeave, settled } from '../site/persist.js';
+import { run } from '../site/screen.js';
 
 const RENDER_MS = 150;
 const CATEGORIES = [['content', 'Content'], ['media', 'Pictures and video'], ['social', 'People and proof'], ['commerce', 'Menu and prices']];
@@ -91,10 +92,6 @@ function buildEditor(first, { canEdit, target }) {
   // ---------- helpers ----------
   const homeId = () => editor.doc.settings?.homepageId || editor.doc.pages[0]?.id;
   const page = () => editor.page(pageId);
-  /** Run a model operation; its user-readable error becomes a toast instead of a thrown error. */
-  function run(fn) {
-    try { return fn(); } catch (e) { toast(e?.message || 'That change could not be made.', 'error'); return undefined; }
-  }
 
   function refreshTools() {
     undoBtn.disabled = !editor.canUndo;
@@ -360,6 +357,7 @@ function buildEditor(first, { canEdit, target }) {
   refreshTools();
   openPanel({ kind: 'none' });
   if (!canEdit) controls.setState('saved');
+  if (persist.resumeCarried()) target = null; // the edits a leaving screen could not save come first
   if (target) openTarget(target);
   return root;
 }

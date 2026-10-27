@@ -12,6 +12,7 @@ import { guardedEditor, STALE_PAGE } from '../site/fieldkit.js';
 import { pickMedia } from '../site/mediaPicker.js';
 import { contentEntries, searchContent, snippet } from '../site/contentIndex.js';
 import { siteScreen } from '../site/screen.js';
+import { seoWarnings, TITLE_MAX, DESC_MAX } from '../site/seoChecks.js';
 import { themeVars } from '../../site/render/theme.js';
 
 const REQUIRES = ['site', 'view'];
@@ -104,7 +105,7 @@ function buildPages({ editor, canEdit, body, run }) {
       h('a', { class: 'btn btn-ghost btn-xs', href: `#/website?page=${encodeURIComponent(p.id)}`, 'aria-label': `Edit the content of ${p.title}` }, 'Edit content'),
       system ? null : tool('Duplicate', `Duplicate ${p.title}`, 'dup', () => { const id = run(() => editor.duplicatePage(p.id)); if (id) selectedId = id; structural(); }),
       ...statusTools,
-      !system && !isHome && p.status === 'published' ? tool('Set as homepage', `Set ${p.title} as homepage`, 'home', () => op(() => editor.set('settings.homepageId', p.id))) : null,
+      !isHome && p.status === 'published' ? tool('Set as homepage', `Set ${p.title} as homepage`, 'home', () => op(() => editor.set('settings.homepageId', p.id))) : null,
       system || isHome ? null : tool('Delete', `Delete ${p.title}`, 'del', () => removePage(p), { kind: 'btn-ghost se-danger' })));
   }
 
@@ -236,23 +237,6 @@ export const seo = {
   id: 'seo', title: 'SEO', requires: REQUIRES,
   render: ({ can }) => siteScreen({ moduleId: 'seo', title: 'SEO', className: 'seo-screen', can, build: buildSeo }),
 };
-
-const TITLE_MAX = 70;
-const DESC_MAX = 160;
-/** Search results show roughly this much; longer text is cut off there. */
-const TITLE_SHOWN = 60;
-const DESC_SHOWN = 155;
-
-export function seoWarnings(p) {
-  const t = p.seo?.title || '';
-  const d = p.seo?.description || '';
-  const out = [];
-  if (!t.trim()) out.push('No search title: the page title is used.');
-  else if (t.length > TITLE_SHOWN) out.push(`The search title is long: search results show about ${TITLE_SHOWN} characters.`);
-  if (!d.trim()) out.push('No description: search engines pick their own text from the page.');
-  else if (d.length > DESC_SHOWN) out.push(`The description is long: search results show about ${DESC_SHOWN} characters.`);
-  return out;
-}
 
 function buildSeo({ editor, canEdit, body }) {
   const tableHost = h('div', { class: 'seo-table' });

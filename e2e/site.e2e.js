@@ -748,6 +748,21 @@ function makePng(w, h, [r, g, bl]) {
     assert.ok(await seoRow.getByText(`${DESC.length}/160`).count(), 'the description counter');
     await sp.screenshot({ path: `${SHOTS}/site_seo.png`, fullPage: true });
 
+    // Leaving right after an edit: the SEO screen's pending save lands before Pages reads the draft,
+    // so a change saved on Pages meets no conflict and the SEO edit is kept.
+    const DESC2 = 'Family cooking, ready for your table.';
+    await seoRow.locator('textarea[data-path$=".seo.description"]').fill(DESC2);
+    await sp.locator('.side-nav a', { hasText: 'Pages & navigation' }).click(); // well within the 3 s autosave
+    await aboutRow.waitFor({ timeout: 8000 });
+    await aboutRow.getByRole('button', { name: 'About, page settings' }).click();
+    await sp.locator('.sp-panel input[data-path$=".seo.title"]').fill('About our kitchen');
+    await sp.getByRole('button', { name: 'Save draft' }).click();
+    await waitSaved(sp);
+    assert.equal(await sp.locator('dialog.dlg[open]').count(), 0, 'no conflict dialog');
+    const afterLeave = (await (await sapi.request.get('/api/m/site/draft')).json()).document.pages.find((p) => p.id === aboutId).seo;
+    assert.equal(afterLeave.description, DESC2, 'the SEO edit made just before leaving is in the draft');
+    assert.equal(afterLeave.title, 'About our kitchen', 'and so is the change made on Pages');
+
     // 4. Content search finds the contact heading; its Edit link focuses that input in the editor.
     await sp.goto(`${BASE}/superadmin/#/content`, { waitUntil: 'networkidle' });
     await sp.locator('#ct-search').fill('Find us');

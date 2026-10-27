@@ -51,3 +51,15 @@ test('snippet cuts long text around the match', async () => {
   const s = snippet(long, 'needle', 40);
   assert.ok(s.includes('needle') && s.startsWith('…') && s.endsWith('…'), s);
 });
+
+test('seoWarnings flags a missing or long search title and description', async () => {
+  const { seoWarnings, TITLE_SHOWN, DESC_SHOWN } = await import('../public/js/console/site/seoChecks.js');
+  const page = (title, description) => ({ seo: { title, description } });
+  assert.deepEqual(seoWarnings(page('Menu', 'Trays and bento for groups.')), [], 'fine');
+  assert.deepEqual(seoWarnings(page('', 'Trays.')), ['No search title: the page title is used.']);
+  assert.deepEqual(seoWarnings(page('Menu', '  ')), ['No description: search engines pick their own text from the page.']);
+  assert.match(seoWarnings(page('x'.repeat(TITLE_SHOWN + 1), 'ok'))[0], /search title is long/);
+  assert.deepEqual(seoWarnings(page('x'.repeat(TITLE_SHOWN), 'ok')), [], 'exactly the shown length is fine');
+  assert.match(seoWarnings(page('Menu', 'd'.repeat(DESC_SHOWN + 1)))[0], /description is long/);
+  assert.equal(seoWarnings({}).length, 2, 'a page without seo gets both warnings');
+});
