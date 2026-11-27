@@ -12,7 +12,7 @@ body { background: var(--paper); }
 .console-col { min-width: 0; display: flex; flex-direction: column; }
 .topbar { display: flex; align-items: center; gap: 1rem; padding: .9rem 1.5rem; background: var(--cream); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; }
 .console-title { margin: 0; font-family: var(--font-display); font-style: italic; font-weight: 400; font-size: 1.6rem; color: var(--green-900); } .console-title:focus { outline: none; }
-.nav-toggle { display: none; } .console-main { padding: 1.5rem; max-width: 1400px; width: 100%; } .console-main:focus { outline: none; }
+/* .nav-toggle is visible at every width now (see the nav block below). */ .console-main { padding: 1.5rem; max-width: 1400px; width: 100%; } .console-main:focus { outline: none; }
 .stack { display: grid; gap: 1.25rem; } .stack-sm { display: grid; gap: .6rem; margin-top: 1rem; } .lead-sm { font-size: 1.05rem; color: var(--gray-700); margin: 0; }
 .panel { background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.25rem; box-shadow: var(--shadow); } .panel h2 { font-size: 1.05rem; color: var(--green-900); }
 .panel-inline { border-top: 1px dashed var(--line); margin-top: .5rem; padding-top: 1rem; } .panel-inline h3 { font-size: 1rem; }
@@ -30,6 +30,22 @@ body { background: var(--paper); }
 .gate-card { background: var(--paper); border-radius: 20px; padding: 2rem; width: min(430px, 100%); box-shadow: var(--shadow-lg); animation: dlg-in .3s var(--ease); } .gate-card h1 { font-family: var(--font-display); font-style: italic; font-weight: 400; color: var(--green-900); font-size: 1.7rem; }
 .gate-brand { display: flex; align-items: center; gap: .8rem; margin-bottom: 1rem; } .gate-brand .logo { width: 52px; height: 52px; } .center-card { max-width: 480px; margin: 4rem auto; padding: 1rem; }
 .cart-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; }
+/* ---- Sidebar groups (built in js/console/nav.js) ---- */
+.nav-toggle { display: inline-flex; gap: .4rem; }
+.nav-group { margin-top: .3rem; }
+.nav-group-label { list-style: none; display: flex; align-items: center; gap: .5rem; padding: .5rem .8rem; border-radius: 10px; cursor: pointer; user-select: none; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #b9c9b6; transition: background-color .15s, color .15s; }
+.nav-group-label::-webkit-details-marker { display: none; }
+.nav-group-label::after { content: '\25B8'; margin-left: .1rem; font-size: .8rem; transition: transform .15s; }
+.nav-group[open] > .nav-group-label::after { transform: rotate(90deg); }
+.nav-group-label:hover, .nav-group.has-current > .nav-group-label { color: var(--white); background: rgb(253 244 227 / .08); }
+.nav-group-label:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.nav-count { margin-left: auto; min-width: 1.4rem; text-align: center; font-size: .68rem; letter-spacing: 0; padding: .05rem .4rem; border-radius: 999px; background: rgb(253 244 227 / .12); color: #dfe8dc; }
+.nav-group-links { display: grid; gap: .15rem; padding: .15rem 0 .35rem .5rem; }
+@media (min-width: 961px) {
+  .console.nav-hidden { grid-template-columns: 1fr; } .console.nav-hidden .sidebar { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .nav-group-label, .nav-group-label::after { transition: none; } }
+
 @media (max-width: 960px) {
   .console { grid-template-columns: 1fr; } .nav-toggle { display: inline-flex; }
   .sidebar { position: fixed; z-index: 40; width: min(300px, 86vw); transform: translateX(-102%); transition: transform .25s var(--ease); } .sidebar.open { transform: none; box-shadow: var(--shadow-lg); }

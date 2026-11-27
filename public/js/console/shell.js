@@ -3,6 +3,7 @@ import { get, post, setCsrf, onUnauthenticated, describeError } from '../core/ap
 import { spinner, errorBox, toast } from '../core/ui.js';
 import { buildForm } from '../core/ui.js';
 import { MODULES } from './modules/index.js';
+import { buildNav, markCurrent, store } from './nav.js';
 
 const ROLE_HOME = { staff: '/staff/', admin: '/admin/', superadmin: '/superadmin/' };
 const ROLE_LABEL = { staff: 'Staff', admin: 'Admin', superadmin: 'Superadmin' };
@@ -67,20 +68,37 @@ function shell(root, role, me, meta) {
   const sidebar = h('aside', { class: 'sidebar' }, h('div', { class: 'side-brand' }, logo(), h('div', null, h('strong', null, "Feliciano's"), h('span', { class: 'role-chip' }, ROLE_LABEL[role]))), nav,
     h('div', { class: 'side-foot' }, h('div', { class: 'small' }, me.displayName), h('div', { class: 'small muted-light' }, me.loginId), h('a', { class: 'side-link', href: '/' }, 'View website'),
       h('button', { class: 'side-link', type: 'button', onClick: async () => { try { await post('/api/auth/logout'); } catch { /* ignore */ } location.reload(); } }, 'Sign out')));
-  const toggle = h('button', { class: 'btn btn-ghost nav-toggle', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'side-nav', onClick: () => { const open = sidebar.classList.toggle('open'); toggle.setAttribute('aria-expanded', String(open)); } }, 'Menu');
+  // One "Menu" button for every screen size:
+  //  - desktop (> 960px): hides/shows the whole sidebar column, and remembers the choice per role;
+  //  - phone/tablet: slides the sidebar in over the page, as before (never remembered).
+  const desktop = window.matchMedia('(min-width: 961px)');
+  const HIDDEN_KEY = `ftcb.nav.hidden.${role}`;
+  const layout = h('div', { class: 'console' });
+  const toggle = h('button', { class: 'btn btn-ghost nav-toggle', type: 'button', 'aria-controls': 'side-nav', onClick: () => {
+    if (desktop.matches) { const hidden = layout.classList.toggle('nav-hidden'); store.set(HIDDEN_KEY, hidden ? '1' : '0'); } else sidebar.classList.toggle('open');
+    syncToggle();
+  } }, h('span', { 'aria-hidden': 'true' }, '\u2630'), ' Menu');
+  function syncToggle() {
+    const shown = desktop.matches ? !layout.classList.contains('nav-hidden') : sidebar.classList.contains('open');
+    toggle.setAttribute('aria-expanded', String(shown));
+    toggle.title = shown ? 'Hide the menu' : 'Show the menu';
+  }
+  if (store.get(HIDDEN_KEY) === '1') layout.classList.add('nav-hidden');
+  desktop.addEventListener('change', () => { sidebar.classList.remove('open'); syncToggle(); });
+  syncToggle();
   let seq = 0;
   async function render() {
     const id = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] || available[0].id;
     const mod = available.find((m) => m.id === id) || available[0];
     const my = ++seq;
-    nav.querySelectorAll('a').forEach((a) => (a.getAttribute('href') === `#/${mod.id}` ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+    markCurrent(nav, mod.id);
     title.textContent = mod.title; document.title = `${mod.title} \u00B7 ${ROLE_LABEL[role]} \u00B7 Feliciano's`;
-    sidebar.classList.remove('open'); toggle.setAttribute('aria-expanded', 'false');
+    sidebar.classList.remove('open'); syncToggle();
     mount(main, spinner());
     try { const node = await mod.render(ctx); if (my === seq) mount(main, node); } catch (e) { if (my === seq) mount(main, errorBox(e)); }
     title.focus({ preventScroll: true });
   }
-  mount(nav, ...available.map((m) => h('a', { class: 'side-link', href: `#/${m.id}` }, m.title)));
+  mount(nav, ...buildNav(available, role));
   window.addEventListener('hashchange', render); render();
-  return h('div', { class: 'console' }, h('a', { class: 'skip-link', href: '#main' }, 'Skip to content'), sidebar, h('div', { class: 'console-col' }, h('header', { class: 'topbar' }, toggle, title), main));
+  return mount(layout, h('a', { class: 'skip-link', href: '#main' }, 'Skip to content'), sidebar, h('div', { class: 'console-col' }, h('header', { class: 'topbar' }, toggle, title), main));
 }

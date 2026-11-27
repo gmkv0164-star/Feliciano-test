@@ -24,7 +24,7 @@ const NAV = {
     await page.waitForSelector('.console'); await page.waitForTimeout(600);
     return page;
   }
-  const nav = (page) => page.locator('.side-nav a').allInnerTexts();
+  const nav = (page) => page.locator('.side-nav a').allTextContents();
   const go = async (page, id, name) => { await page.goto(`${page.url().split('#')[0]}#/${id}`); await page.waitForTimeout(700); if (name) await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
 
   for (const role of ['staff', 'admin', 'superadmin']) {

@@ -215,7 +215,7 @@ function makePng(w, h, [r, g, bl]) {
     await ed.fill('#cid', 'superadmin.demo@gmail.com'); await ed.fill('#cpw', PW);
     await ed.getByRole('button', { name: 'Sign in' }).click();
     await ed.waitForSelector('.console');
-    assert.ok((await ed.locator('.side-nav a').allInnerTexts()).includes('Website'), 'superadmin sees Website');
+    assert.ok((await ed.locator('.side-nav a').allTextContents()).includes('Website'), 'superadmin sees Website');
     const openEditor = async (p) => {
       await p.goto(`${BASE}/superadmin/#/website`, { waitUntil: 'networkidle' });
       await p.waitForSelector('.site-editor iframe.se-frame');
@@ -404,7 +404,7 @@ function makePng(w, h, [r, g, bl]) {
     await tm.fill('#cid', 'superadmin.demo@gmail.com'); await tm.fill('#cpw', PW);
     await tm.getByRole('button', { name: 'Sign in' }).click();
     await tm.waitForSelector('.console');
-    assert.ok((await tm.locator('.side-nav a').allInnerTexts()).includes('Time Machine'), 'superadmin sees Time Machine');
+    assert.ok((await tm.locator('.side-nav a').allTextContents()).includes('Time Machine'), 'superadmin sees Time Machine');
 
     // 1. The list shows v1 (initial), the old version and the new one, and only the new one is Live.
     await tm.goto(`${BASE}/superadmin/#/history`, { waitUntil: 'networkidle' });
@@ -523,7 +523,7 @@ function makePng(w, h, [r, g, bl]) {
     await mp.fill('#cid', 'superadmin.demo@gmail.com'); await mp.fill('#cpw', PW);
     await mp.getByRole('button', { name: 'Sign in' }).click();
     await mp.waitForSelector('.console');
-    assert.ok((await mp.locator('.side-nav a').allInnerTexts()).includes('Media library'), 'superadmin sees Media library');
+    assert.ok((await mp.locator('.side-nav a').allTextContents()).includes('Media library'), 'superadmin sees Media library');
 
     // 1. Upload a PNG from the library's toolbar.
     await mp.goto(`${BASE}/superadmin/#/media`, { waitUntil: 'networkidle' });
@@ -693,7 +693,7 @@ function makePng(w, h, [r, g, bl]) {
     await sp.fill('#cid', 'superadmin.demo@gmail.com'); await sp.fill('#cpw', PW);
     await sp.getByRole('button', { name: 'Sign in' }).click();
     await sp.waitForSelector('.console');
-    const sideNav = await sp.locator('.side-nav a').allInnerTexts();
+    const sideNav = await sp.locator('.side-nav a').allTextContents();
     for (const n of ['Pages & navigation', 'Content', 'Appearance', 'SEO']) assert.ok(sideNav.includes(n), `superadmin sees "${n}"`);
 
     // 6. The dashboard has a website card with the live version.
