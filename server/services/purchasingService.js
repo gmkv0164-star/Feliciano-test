@@ -37,7 +37,9 @@ class PurchasingService {
       for (const [ing, q] of requirementsForItem(r.recipe, r.lines, it.Pax, it.Quantity)) required.set(ing, round3((required.get(ing) || 0) + q));
     }
     const ingredients = await this.db.query('SELECT IngredientId, Name, BaseUnit, Category, ParLevel FROM dbo.Ingredients WHERE IsActive = 1');
-    const onHand = await this.recipes.onHand(null);
+    // Usable stock (expired lots excluded), the same figure the deduction draws from. The raw
+    // ledger would count expired stock and under-suggest the purchase that replaces it.
+    const onHand = this.lots ? await this.lots.usable(null) : await this.recipes.onHand(null);
     const pref = await this.db.query(`SELECT si.IngredientId, si.SupplierId, s.Name AS SupplierName, si.UnitPrice FROM dbo.SupplierIngredients si JOIN dbo.Suppliers s ON s.SupplierId = si.SupplierId
                                        WHERE si.IsPreferred = 1 AND s.IsActive = 1 ORDER BY si.SupplierIngredientId`);
     const preferred = new Map(pref.map((r) => [r.IngredientId, r])); // latest preferred supplier wins

@@ -47,6 +47,19 @@ class LotRepo {
     return new Map(rows.map((r) => [r.IngredientId, { usable: Number(r.Usable), expired: Number(r.Expired) }]));
   }
 
+  /**
+   * Every lot that still holds stock, in pick order (oldest received first), with its expiry.
+   * Read-only and unlocked: it feeds the production look-ahead, which only predicts. The real
+   * draw still happens in pickList, under UPDLOCK, when an order moves to Preparing.
+   */
+  async openLots(exec) {
+    return (exec || this.db).query(
+      `SELECT l.IngredientId, l.QtyRemainingBase, l.ExpiresOn, l.ReceivedOn
+         FROM dbo.IngredientLots l
+        WHERE l.QtyRemainingBase > 0
+        ORDER BY l.IngredientId, l.ReceivedOn, l.LotId`);
+  }
+
   /** Convenience: ingredientId -> usable quantity only. */
   async usable(exec, ids = null) {
     const m = await this.balances(exec, ids);

@@ -145,6 +145,8 @@ function buildRoutes(s) {
 
   // Production (read-only for staff)
   add('GET', '/api/m/production', R('production', 'view'), (ctx) => s.production.plan(ctx.query.date));
+  // Look-ahead across the coming days (includes Pending orders, shown apart). Same permission as the sheet.
+  add('GET', '/api/m/production/upcoming', R('production', 'view'), (ctx) => s.production.upcoming(ctx.query.days));
 
   // Purchasing
   add('GET', '/api/m/purchasing/suggestions', R('purchaseOrders', 'view'), (ctx) => s.purchasing.suggestions(ctx.query.days));

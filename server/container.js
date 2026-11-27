@@ -69,7 +69,7 @@ function buildContainer(config) {
     ingredientUnits: new IngredientUnitService({ db, audit }),
     catalog: new CatalogService({ db, audit, recipes: recipeRepo, lots: lotRepo }),
     resourcesSvc: new ResourceService({ db, audit }),
-    production: new ProductionService({ db, recipes: recipeRepo }),
+    production: new ProductionService({ db, recipes: recipeRepo, lots: lotRepo }),
     purchasing: new PurchasingService({ db, recipes: recipeRepo, lots: lotRepo, audit }),
     team,
     weeklyMenu: new WeeklyMenuService({ db, audit }),

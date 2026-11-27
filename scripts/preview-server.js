@@ -14,7 +14,7 @@ const { capabilitiesFor } = require('../server/core/policy');
 const { AppError, notFound, conflict, validation } = require('../server/core/errors');
 const { categories, products } = require('../db/menuData');
 const { costVariant } = require('../server/services/costing');
-const { buildPlan } = require('../server/services/productionPlanner');
+const { buildPlan, flagStock, buildOutlook } = require('../server/services/productionPlanner');
 const { suggestPurchases } = require('../server/services/purchasingPlanner');
 const { groupSales, summarize } = require('../server/services/reportMath');
 const { redactOrder } = require('../server/core/policy');
@@ -106,7 +106,18 @@ const services = {
     addPayment: async (a, id, b) => { const o = orders.find((x) => x.OrderId === Number(id)); o.payments.push({ PaymentId: Math.random(), Amount: b.amount, Method: b.method, Reference: b.reference, CreatedAt: new Date().toISOString() }); return withTotals(o); },
     placeManual: async () => withTotals(orders[0]), edit: async (a, id) => withTotals(orders[0]), remove: async () => ({ deleted: true }),
   },
-  production: { plan: async (date) => { const items = dishItems(); const full = buildPlan(items, recipeMap, ing, onHand); return { date, ...full, ordersAwaitingConfirmation: 1 }; } },
+  production: {
+    plan: async (date) => { const items = dishItems(); const full = buildPlan(items, recipeMap, ing, onHand); return { date, ...flagStock(full, recipeMap), ordersAwaitingConfirmation: 1 }; },
+    upcoming: async (daysRaw) => {
+      const days = Math.min(14, Math.max(1, parseInt(daysRaw, 10) || 7));
+      const key = (d) => new Date(new Date(d).getTime() + 8 * 3600000).toISOString().slice(0, 10);
+      const from = key(new Date());
+      const keys = Array.from({ length: days }, (_, i) => key(Date.now() + i * 86400000));
+      const rows = orders.filter((o) => ['Pending', 'Confirmed', 'Preparing', 'Packed'].includes(o.CurrentStatus)).flatMap((o) => o.items.map((i) => { const p = prods.find((x) => x.variants.some((v) => v.id === i.VariantId)); return { OrderId: o.OrderId, CurrentStatus: o.CurrentStatus, DeliveryAt: o.DeliveryAt, ProductId: p.id, ProductName: i.ProductName, CategoryKind: p.category.kind, Pax: i.Pax, Quantity: i.Quantity }; }));
+      const lots = new Map([...onHand].map(([id, q]) => [id, [{ qty: q, expiresOn: null }]]));
+      return { from, days, outlook: buildOutlook(keys.map((k) => ({ date: k, items: rows.filter((r) => key(r.DeliveryAt) === k) })), recipeMap, ing, lots) };
+    },
+  },
   inventory: { levels: async (q) => { let rows = stock; if (q.low === 'true') rows = rows.filter((r) => r.IsLow); return page(filterRows(rows, q, ['Name']), q); }, listMovements: async (q) => page([{ MovementId: 1, IngredientId: 1, IngredientName: 'Chicken breast fillet', BaseUnit: 'g', MovementType: 'received', Quantity: 20000, Note: 'Opening stock', CreatedAt: new Date().toISOString() }, { MovementId: 2, IngredientId: 1, IngredientName: 'Chicken breast fillet', BaseUnit: 'g', MovementType: 'used', Quantity: -8000, Note: 'Auto-deducted: order started preparing', CreatedAt: new Date().toISOString() }], q), record: async () => ({ MovementId: 3 }), removeMovement: async () => ({ deleted: true }) },
   recipes: { costing: async () => costRows(), list: async () => [{ RecipeId: 1, ProductId: prodByName('Teriyaki Chicken').id, ProductName: 'Teriyaki Chicken', YieldServings: 10, LaborCostPerServing: 12, OverheadCostPerServing: 6, LineCount: 4 }], get: async () => ({ RecipeId: 1, ProductName: 'Teriyaki Chicken', YieldServings: 10, LaborCostPerServing: 12, OverheadCostPerServing: 6, Notes: 'SAMPLE', lines: [{ IngredientId: 1, IngredientName: 'Chicken breast fillet', BaseUnit: 'g', Quantity: 2200, Basis: 'batch' }, { IngredientId: 4, IngredientName: 'Aluminum tray with lid', BaseUnit: 'pc', Quantity: 1, Basis: 'unit' }] }), create: async () => ({}), replace: async () => ({}), remove: async () => ({}) },
   purchasing: { suggestions: async (days) => { const plan = buildPlan(dishItems().filter((i) => i.CurrentStatus === 'Confirmed'), recipeMap, ing, onHand); const req = new Map(plan.requirements.map((r) => [r.IngredientId, r.required])); return { days: 7, ...suggestPurchases([...ing.values()], req, onHand, new Map([[1, { SupplierId: 1, SupplierName: 'Novaliches Meat Traders', UnitPrice: 0.26 }]])) }; }, list: async (q) => page([{ PurchaseOrderId: 1, PoNumber: 'PO-0001', SupplierId: 1, SupplierName: 'Novaliches Meat Traders', PurchaseDate: '2026-10-08', Status: 'Ordered', LineCount: 1, TotalCost: 2600 }], q), get: async () => ({ PurchaseOrderId: 1, PoNumber: 'PO-0001', SupplierName: 'Novaliches Meat Traders', SupplierPhone: '09170001111', PurchaseDate: '2026-10-08', Status: 'Ordered', lines: [{ LineId: 1, IngredientName: 'Chicken breast fillet', BaseUnit: 'g', Quantity: 10000, UnitPrice: 0.26, LineCost: 2600 }] }), create: async () => ({ PoNumber: 'PO-0002' }), receive: async () => ({}), edit: async () => ({}), remove: async () => ({}) },
