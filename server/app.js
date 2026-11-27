@@ -9,6 +9,7 @@ const { createStaticHandler } = require('./http/static');
 const { AppError, badRequest, unauthorized, forbidden, tooMany } = require('./core/errors');
 const { can } = require('./core/policy');
 const { Reply } = require('./http/reply');
+const { Navigation } = require('./http/navigation');
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const ALLOWED_WHEN_PASSWORD_CHANGE_PENDING = new Set(['/api/auth/me', '/api/auth/logout', '/api/auth/change-password']);
@@ -282,6 +283,16 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
       clearSessionCookie: () => cookiesOut.push(serializeCookie(cookieName, '', { secure: config.secureCookies, maxAgeSec: 0 })),
     };
     const result = await route.handler(ctx);
+    // The Google sign-in start/callback routes are page navigations: a redirect or a small landing page.
+    if (result instanceof Navigation) {
+      const cookies = [...cookiesOut, ...result.cookies];
+      res.statusCode = result.status;
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      if (cookies.length) res.setHeader('Set-Cookie', cookies);
+      if (result.location) res.setHeader('Location', result.location);
+      return res.end(result.html);
+    }
     const status = result instanceof Reply ? result.status : 200;
     const payload = result instanceof Reply ? result.body : result;
     send(res, status, payload, cookiesOut.length ? { 'Set-Cookie': cookiesOut } : {});

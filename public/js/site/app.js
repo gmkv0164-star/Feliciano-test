@@ -4,6 +4,7 @@ import { spinner, errorBox, toast } from '../core/ui.js';
 import { state, loadMenu, loadMe, loadSite, setMe, cartCount, mergeServerCart } from './state.js';
 import { openCart } from './components.js';
 import { menuView, loginView, registerView, checkoutView, ordersView, orderView, accountView } from './views.js';
+import { googleSignupView } from './googleSignIn.js';
 import { weeklyFormView, weeklyOrdersView, weeklyOrderView } from './weekly.js';
 import { renderPage, renderHeader, renderFooter, renderAnnouncement, applyTheme, copyText, mediaSrc } from './render/index.js';
 
@@ -120,6 +121,8 @@ async function route() {
     else if (seg[0] === 'p') { page = seg[1] ? contentPage(seg[1]) : null; view = page ? docView(page) : notFound(); if (!page) title = 'Page not found'; }
     else if (seg[0] === 'menu') await sys('menu', () => menuView(seg[1]), cx('menu.title'));
     else if (seg[0] === 'login') { if (state.me) { navigate(state.me.role === 'customer' ? '#/orders' : '#/'); return; } view = loginView(navigate, afterAuth); title = cx('login.title'); }
+    // Sign in with Google, new person: the server sends them here to add a phone number.
+    else if (seg[0] === 'google-signup') { view = googleSignupView(navigate, afterAuth); title = 'Finish signing up'; }
     else if (seg[0] === 'register') { view = registerView(navigate, afterAuth); title = cx('register.submit'); }
     // The weekly order form is public: the menu can be read and the week filled in before
     // signing in. The two views behind it are the coordinator's own weeks, so they are not.

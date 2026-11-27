@@ -254,6 +254,15 @@ password hasher and rate limiter are injectable; one permission matrix; generic 
 All settings are environment variables (see `.env.example`). Business settings (minimum notice hours, low-margin
 threshold, public phone and address) are editable by the superadmin under **Settings**.
 
+**Sign in with Google (optional, off by default).** Customers only. It stays off, and the button never appears, until
+`GOOGLE_CLIENT_ID` is set. To turn it on: run `npm run migrate` (migration `008_google_sign_in.sql` adds
+`dbo.AccountIdentities` and `dbo.OAuthAttempts`), create a *Web application* OAuth client in Google Cloud Console, register
+`GOOGLE_REDIRECT_URI` there exactly (`http://localhost:3000/api/auth/google/callback` locally, `https://your-domain/...`
+in production), and put `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI` in `.env`. A half-filled set
+stops the server at start-up. Accounts are matched by Google's permanent `sub` id, never by email; a new Google user
+becomes a customer after adding a phone number; an existing customer links Google from **My account** while signed in.
+Staff, admin and superadmin cannot use Google sign-in.
+
 ## Migrations and seeding
 
 - `npm run migrate` applies `db/migrations/*.sql` in order, each once, inside a transaction, recorded in `dbo.SchemaMigrations`.

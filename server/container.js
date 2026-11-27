@@ -35,6 +35,8 @@ const { siteRepo } = require('./repositories/siteRepo');
 const { MediaService } = require('./services/mediaService');
 const { mediaRepo } = require('./repositories/mediaRepo');
 const { createDiskStore } = require('./infra/mediaStore');
+const { GoogleAuthService } = require('./services/googleAuthService');
+const { createGoogleOidc } = require('./integrations/googleOidc');
 
 function buildContainer(config) {
   const hasher = new Argon2Hasher();
@@ -84,6 +86,17 @@ function buildContainer(config) {
     portal: new CustomerPortalService({ db, customers, orderService: orders, team, site }),
     reports: new ReportService({ db, recipeService: recipes, settings }),
     supplierSync: new SupplierSyncService({ db, recipes: recipeRepo, settings, audit }),
+    // Sign in with Google: built only when GOOGLE_CLIENT_ID is set, so it is OFF by default.
+    // Customers only; Accounts.Role stays the only source of permissions.
+    googleAuth: config.google && config.google.clientId
+      ? new GoogleAuthService({
+        db, accounts, customers, sessions, audit, hasher, accountService, authService: auth,
+        oidc: createGoogleOidc(config.google),
+        secureCookies: config.secureCookies,
+        loginRoles: ['customer'],
+        limiters: { signups: shared('gsu:', 3600000, 10), starts: shared('gst:', 60000, 20) },
+      })
+      : null,
   };
   return { services, sessions, hasher, accountService, accounts, customers, audit, identifiers, limiters };
 }

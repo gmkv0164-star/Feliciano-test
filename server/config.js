@@ -27,6 +27,11 @@ function loadConfig(env = process.env) {
     // 'memory' keeps the old per-process Map. Either way the SQL limiter falls back to memory
     // if the database cannot be reached, so this is a preference, not a single point of failure.
     rateLimitStore: (env.RATE_LIMIT_STORE || 'sql').toLowerCase() === 'memory' ? 'memory' : 'sql',
+    // Sign in with Google (OpenID Connect). OFF unless GOOGLE_CLIENT_ID is set. The secret stays on
+    // the server; the redirect URI must match the one registered in Google Cloud Console exactly.
+    google: env.GOOGLE_CLIENT_ID
+      ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, redirectUri: env.GOOGLE_REDIRECT_URI }
+      : null,
     identifier: { strategy: env.IDENTIFIER_STRATEGY || 'gmail_style', domain: env.IDENTIFIER_DOMAIN || 'gmail.com' },
     mssql: {
       server: env.MSSQL_SERVER || 'localhost',

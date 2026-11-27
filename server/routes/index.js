@@ -12,7 +12,8 @@ const { familyOf, MEDIA_LIMITS } = require('../services/mediaFormat');
 const { MEDIA_TYPES } = require('../services/mediaService');
 
 const { created } = require('../http/reply');
-const R = (resource, action) => ({ resource, action });
+const { addGoogleRoutes } = require('./google');
+const R =(resource, action) => ({ resource, action });
 /** The two raw-body routes (upload and replace): the declared type picks the cap; the service re-checks the sniffed type. */
 const DRAFT_JSON = { maxJsonBytes: 4 * 1024 * 1024 };
 const MEDIA_RAW = { rawBody: { types: [...MEDIA_TYPES], maxBytes: (type) => MEDIA_LIMITS[familyOf(type)] } };
@@ -41,6 +42,8 @@ function buildRoutes(s) {
   add('POST', '/api/auth/register', 'public', async (ctx) => created(withAuthCookie(ctx, await s.auth.registerCustomer(ctx.body, ctx))));
 
   add('GET', '/api/auth/session', 'public', (ctx) => (ctx.actor ? s.auth.me(ctx.actor, ctx.session.csrf) : { anonymous: true }));
+  // Sign in with Google: only the "enabled?" probe unless GOOGLE_CLIENT_ID is configured.
+  addGoogleRoutes(add, s);
 
   // ---- Any signed-in account ----
   add('GET', '/api/auth/me', 'session', (ctx) => s.auth.me(ctx.actor, ctx.session.csrf));

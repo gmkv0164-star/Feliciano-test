@@ -5,6 +5,7 @@ import { state, setMe, mergeServerCart, clearCart, cartTotal, cartProblems } fro
 import { productCard } from './components.js';
 import { copyText } from './render/links.js';
 import { PAYMENT_METHODS } from './content/registry.js';
+import { googleSlot } from './googleSignIn.js';
 
 /** The wording of a system-page key from the published document (the registry default when unset). */
 const cx = (key) => copyText(state.doc, key);
@@ -41,6 +42,7 @@ export function loginView(navigate, afterAuth) {
     h('h1', { tabindex: -1 }, cx('login.title')), err,
     h('div', { class: 'field' }, h('label', { for: 'li' }, cx('login.idLabel')), id, h('div', { class: 'hint' }, cx('login.idHint'))),
     h('div', { class: 'field' }, h('label', { for: 'lp' }, cx('login.passwordLabel')), pw), btn,
+    googleSlot(), // draws nothing unless Sign in with Google is configured on the server
     h('p', { class: 'muted' }, `${cx('login.newHere')} `, h('a', { href: '#/register' }, cx('login.createLink'))),
     h('p', { class: 'muted small' }, cx('login.forgot')));
   return h('div', { class: 'wrap narrow section' }, h('div', { class: 'card auth-card' }, form));
@@ -167,7 +169,7 @@ export async function accountView(navigate) {
   const pf = buildForm(pwFields, { labels: { currentPassword: cx('account.currentPasswordLabel'), newPassword: cx('account.newPasswordLabel') }, hints: { newPassword: cx('account.newPasswordHint') } });
   pf.inputs.currentPassword.el.type = 'password'; pf.inputs.newPassword.el.type = 'password'; pf.inputs.newPassword.el.autocomplete = 'new-password';
   return h('div', { class: 'wrap section narrow-lg' }, h('h1', { class: 'page-title', tabindex: -1 }, cx('account.title')),
-    h('div', { class: 'card' }, h('h2', null, cx('account.loginIdHeading')), h('p', { class: 'login-id' }, p.loginId), h('p', { class: 'muted small' }, cx('account.loginIdNote'))),
+    h('div', { class: 'card' }, h('h2', null, cx('account.loginIdHeading')), h('p', { class: 'login-id' }, p.loginId), h('p', { class: 'muted small' }, cx('account.loginIdNote')), googleSlot({ link: true })),
     h('form', { class: 'card', onSubmit: async (e) => { e.preventDefault(); f.showErrors({}); try { const body = f.read(); if (!Object.keys(body).length) { toast(cx('account.nothingToSave')); return; } await patch('/api/me/profile', body); toast(cx('account.profileSaved')); } catch (ex) { if (ex.details) f.showErrors(ex.details); toastError(ex); } } },
       h('h2', null, cx('account.profileHeading')), f.el, h('button', { class: 'btn btn-primary', type: 'submit' }, cx('account.saveProfile'))),
     h('form', { class: 'card', onSubmit: async (e) => { e.preventDefault(); pf.showErrors({}); try { const me = await post('/api/auth/change-password', pf.read()); setMe(me); toast(cx('account.passwordChanged')); e.target.reset(); } catch (ex) { if (ex.details) pf.showErrors(ex.details); toastError(ex); } } },
