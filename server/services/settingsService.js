@@ -8,7 +8,7 @@ class SettingsService {
   async all() {
     const rows = await this.db.query('SELECT SettingKey, SettingValue FROM dbo.AppSettings');
     const out = Object.fromEntries(Object.entries(SETTING_KEYS).map(([k, s]) => [k, s.default]));
-    for (const r of rows) if (SETTING_KEYS[r.SettingKey]) out[r.SettingKey] = r.SettingValue;
+    for (const r of rows) if (Object.hasOwn(SETTING_KEYS, r.SettingKey)) out[r.SettingKey] = r.SettingValue;
     return out;
   }
   async getInt(key) { return parseInt((await this.all())[key], 10); }
@@ -21,12 +21,12 @@ class SettingsService {
   async getDecimal(key) {
     const raw = (await this.all())[key];
     const n = Number(raw);
-    return Number.isFinite(n) ? n : Number(SETTING_KEYS[key]?.default ?? 0);
+    return Number.isFinite(n) ? n : Number(Object.hasOwn(SETTING_KEYS, key) ? SETTING_KEYS[key].default ?? 0 : 0);
   }
   /** Safe subset for the public site. */
   async publicInfo() { const a = await this.all(); return { phone: a['business.contact_phone'], address: a['business.address'], minLeadHours: parseInt(a['orders.min_lead_hours'], 10) }; }
   async set(actor, key, input, ip) {
-    const spec = SETTING_KEYS[key];
+    const spec = Object.hasOwn(SETTING_KEYS, key) ? SETTING_KEYS[key] : null;
     if (!spec) throw notFound('Unknown setting.');
     const v = validateObject({ value: { ...spec, required: true } }, input);
     const value = String(v.value);

@@ -71,8 +71,15 @@ class AuthService {
 
   async changePassword(actor, input, { ip, currentToken }) {
     const v = validateObject(CHANGE_SCHEMA, input);
+    // Someone holding a stolen session must not be able to guess the current password without limit.
+    const guessKey = `pw:${actor.AccountId}`;
+    if (await this.idFails.isBlocked(guessKey)) throw tooMany();
     const me = await this.accounts.findAuthById(null, actor.AccountId);
-    if (!me || !(await this.hasher.verify(me.PasswordHash, v.currentPassword))) throw validation({ currentPassword: 'Current password is incorrect.' });
+    if (!me || !(await this.hasher.verify(me.PasswordHash, v.currentPassword))) {
+      await this.idFails.take(guessKey);
+      throw validation({ currentPassword: 'Current password is incorrect.' });
+    }
+    await this.idFails.reset(guessKey);
     validatePassword(v.newPassword, { loginId: me.LoginId });
     if (v.newPassword === v.currentPassword) throw validation({ newPassword: 'Choose a different password.' });
     const hash = await this.hasher.hash(v.newPassword);

@@ -3,10 +3,12 @@ const { validateObject, validateId } = require('../core/validate');
 const { validation, conflict, notFound } = require('../core/errors');
 const { ORDER_STATUSES, ORDER_END_STATUSES, ORDER_END_TRANSITIONS, ALL_ORDER_STATUSES, PAYMENT_METHODS, PAYMENT_KINDS } = require('../core/constants');
 const { lineTotal, sumMoney, round2 } = require('../core/money');
-const { redactOrder } = require('../core/policy');
+const { redactOrder, customerOrderView } = require('../core/policy');
 const { dayRangeUtc } = require('../core/dates');
 const { inList, paging } = require('../infra/sqlutil');
 const { p } = require('../infra/params');
+
+const MAX_BOOKING_AHEAD_MS = 180 * 24 * 3600000;
 
 const ITEM_SCHEMA = {
   variantId: { type: 'int', required: true, min: 1 },
@@ -86,6 +88,8 @@ class OrderService {
     const items = parseItems(rawItems);
     const lead = await this.settings.getInt('orders.min_lead_hours');
     if (new Date(v.deliveryAt).getTime() < Date.now() + lead * 3600000) throw validation({ deliveryAt: `Orders need at least ${lead} hours notice.` });
+    // A typo like 2062 instead of 2026 would otherwise sit in Pending for decades and skew planning.
+    if (new Date(v.deliveryAt).getTime() > Date.now() + MAX_BOOKING_AHEAD_MS) throw validation({ deliveryAt: 'Orders can be booked up to 6 months ahead.' });
     return this._place(actor, { customerId: customer.CustomerId, source: 'online', status: 'Pending', ...v }, items, ip, true);
   }
   async placeManual(actor, input, ip) {
@@ -159,12 +163,14 @@ class OrderService {
     if (!o) throw notFound();
     return redactOrder(o, actor.Role);
   }
-  async listForCustomer(customer, query) { return this.orders.ownedBy(customer.CustomerId, paging(query)); }
+  async listForCustomer(customer, query) {
+    const r = await this.orders.ownedBy(customer.CustomerId, paging(query));
+    return { ...r, rows: r.rows.map(customerOrderView) };
+  }
   async getForCustomer(customer, rawId) {
     const o = await this.orders.detail(null, validateId(rawId), customer.CustomerId); // scoped in SQL
     if (!o) throw notFound();
-    delete o.CreatedByAccountId;
-    return o;
+    return customerOrderView(o);
   }
 
   /**
@@ -249,6 +255,9 @@ class OrderService {
     await this.db.tx(async (t) => {
       const o = await t.one('SELECT OrderId, OrderNo, CurrentStatus, Total FROM dbo.Orders WITH (UPDLOCK) WHERE OrderId = @id', { id: p.int(id) });
       if (!o) throw notFound();
+      // Money already taken must stay on the books: cancel or refund instead, which keeps the trail.
+      const paid = await t.one('SELECT COUNT(*) AS n FROM dbo.OrderPayments WHERE OrderId = @id', { id: p.int(id) });
+      if (paid && paid.n > 0) throw conflict('This order has payments. Cancel or refund it instead.');
       await t.query('DELETE FROM dbo.Orders WHERE OrderId = @id', { id: p.int(id) });
       await this.audit.record(t, { actor, action: 'orders.delete', entityType: 'orders', entityId: id, summary: o, ip });
     });

@@ -1,5 +1,6 @@
 'use strict';
 const { summaryJson } = require('../infra/sanitize');
+const { likeContains, likePrefix } = require('../infra/sqlutil');
 
 class AuditService {
   constructor(db) { this.db = db; }
@@ -13,8 +14,8 @@ class AuditService {
   }
   async list({ q, action, page = 1, pageSize = 25 }) {
     const where = []; const params = { off: (page - 1) * pageSize, lim: pageSize };
-    if (action) { where.push('Action LIKE @action'); params.action = `${action}%`; }
-    if (q) { where.push('(Summary LIKE @q OR EntityType LIKE @q OR EntityId = @qExact)'); params.q = `%${q}%`; params.qExact = q; }
+    if (action) { where.push("Action LIKE @action ESCAPE '\\'"); params.action = likePrefix(action); }
+    if (q) { where.push("(Summary LIKE @q ESCAPE '\\' OR EntityType LIKE @q ESCAPE '\\' OR EntityId = @qExact)"); params.q = likeContains(q); params.qExact = q; }
     const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const total = (await this.db.one(`SELECT COUNT(*) AS n FROM dbo.AuditLog ${w}`, params)).n;
     const rows = await this.db.query(

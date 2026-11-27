@@ -4,7 +4,7 @@ const { validation, conflict, notFound } = require('../core/errors');
 const { MOVEMENT_TYPES } = require('../core/constants');
 const { round3 } = require('../core/money');
 const { p } = require('../infra/params');
-const { inList, paging } = require('../infra/sqlutil');
+const { inList, paging, likeContains } = require('../infra/sqlutil');
 const { requirementsForItem } = require('./costing');
 
 const MOVEMENT_SCHEMA = {
@@ -46,7 +46,7 @@ class InventoryService {
   async levels(query = {}) {
     const { page, pageSize } = paging(query, 200);
     const where = ['i.IsActive = 1']; const params = { off: (page - 1) * pageSize, lim: pageSize };
-    if (query.q) { where.push('i.Name LIKE @q'); params.q = `%${String(query.q).slice(0, 80)}%`; }
+    if (query.q) { where.push("i.Name LIKE @q ESCAPE '\\'"); params.q = likeContains(String(query.q).slice(0, 80)); }
     if (query.category) { where.push('i.Category = @cat'); params.cat = String(query.category).slice(0, 20); }
     if (query.low === 'true') where.push('ISNULL(s.OnHand, 0) <= i.ParLevel');
     const from = `dbo.Ingredients i

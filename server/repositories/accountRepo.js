@@ -1,5 +1,6 @@
 'use strict';
 const { p } = require('../infra/params');
+const { likeContains } = require('../infra/sqlutil');
 
 // PasswordHash and every other secret is deliberately absent from this list.
 const SAFE_COLUMNS = ['AccountId', 'LoginId', 'IdentifierKind', 'ContactEmail', 'DisplayName', 'Role', 'MustChangePassword', 'IsActive', 'CreatedAt'];
@@ -19,7 +20,7 @@ class AccountRepo {
   async list({ q, role, page = 1, pageSize = 25 }) {
     const where = []; const params = { off: (page - 1) * pageSize, lim: pageSize };
     if (role) { where.push('a.Role = @role'); params.role = role; }
-    if (q) { where.push('(a.LoginId LIKE @q OR a.DisplayName LIKE @q)'); params.q = `%${q}%`; }
+    if (q) { where.push("(a.LoginId LIKE @q ESCAPE '\\' OR a.DisplayName LIKE @q ESCAPE '\\')"); params.q = likeContains(q); }
     const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const total = (await this.db.one(`SELECT COUNT(*) AS n FROM dbo.Accounts a ${w}`, params)).n;
     const rows = await this.db.query(`SELECT ${SAFE} FROM dbo.Accounts a ${w} ORDER BY a.AccountId DESC OFFSET @off ROWS FETCH NEXT @lim ROWS ONLY`, params);
@@ -44,7 +45,20 @@ class AccountRepo {
       { id: p.int(id), dn: p.str(displayName ?? null), hasCe: p.bit(contactEmail !== undefined), ce: p.str(contactEmail ?? null) });
   }
   remove(exec, id) { return exec.query(`DELETE FROM dbo.Accounts WHERE AccountId = @id`, { id: p.int(id) }); }
-  recordFailure(id) { return this.db.query(`UPDATE dbo.Accounts SET FailedLogins = FailedLogins + 1, LockedUntil = CASE WHEN FailedLogins + 1 >= 5 THEN DATEADD(MINUTE, 15, SYSUTCDATETIME()) ELSE LockedUntil END WHERE AccountId = @id`, { id: p.int(id) }); }
+  /**
+   * Five failures lock the account for 15 minutes. Once that lock has expired the count starts again
+   * at 1, so one typo after the lock does not lock the owner out for another 15 minutes.
+   * (Both CASEs read the row's values from before this UPDATE.)
+   */
+  recordFailure(id) {
+    return this.db.query(
+      `UPDATE dbo.Accounts SET
+         FailedLogins = CASE WHEN LockedUntil IS NOT NULL AND LockedUntil <= SYSUTCDATETIME() THEN 1 ELSE FailedLogins + 1 END,
+         LockedUntil  = CASE WHEN LockedUntil IS NOT NULL AND LockedUntil <= SYSUTCDATETIME() THEN NULL
+                             WHEN FailedLogins + 1 >= 5 THEN DATEADD(MINUTE, 15, SYSUTCDATETIME())
+                             ELSE LockedUntil END
+       WHERE AccountId = @id`, { id: p.int(id) });
+  }
   recordSuccess(id) { return this.db.query(`UPDATE dbo.Accounts SET FailedLogins = 0, LockedUntil = NULL WHERE AccountId = @id`, { id: p.int(id) }); }
 }
 module.exports = { AccountRepo, SAFE_COLUMNS };

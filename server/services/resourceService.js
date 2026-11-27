@@ -2,7 +2,7 @@
 const { validateObject, validateId } = require('../core/validate');
 const { notFound, badRequest } = require('../core/errors');
 const { p } = require('../infra/params');
-const { paging } = require('../infra/sqlutil');
+const { paging, likeContains } = require('../infra/sqlutil');
 
 const typedParam = (type, raw) => {
   if (type === 'int') { const n = Number(raw); if (!Number.isInteger(n)) throw badRequest('Invalid filter value.'); return n; }
@@ -16,7 +16,7 @@ class ResourceService {
   async list(def, query) {
     const { page, pageSize } = paging(query);
     const where = []; const params = { off: (page - 1) * pageSize, lim: pageSize };
-    if (query.q && def.search && def.search.length) { where.push(`(${def.search.map((c) => `${c} LIKE @q`).join(' OR ')})`); params.q = `%${String(query.q).slice(0, 80)}%`; }
+    if (query.q && def.search && def.search.length) { where.push(`(${def.search.map((c) => `${c} LIKE @q ESCAPE '\\'`).join(' OR ')})`); params.q = likeContains(String(query.q).slice(0, 80)); }
     for (const [name, f] of Object.entries(def.filters || {})) {
       if (query[name] === undefined || query[name] === '') continue;
       where.push(`${f.col} = @f_${name}`); params[`f_${name}`] = typedParam(f.type, query[name]);

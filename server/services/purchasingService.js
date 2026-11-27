@@ -6,7 +6,7 @@ const { requirementsForItem } = require('./costing');
 const { round3 } = require('../core/money');
 const { toLocalDateKey } = require('../core/dates');
 const { p } = require('../infra/params');
-const { paging } = require('../infra/sqlutil');
+const { paging, likeContains } = require('../infra/sqlutil');
 
 const LINE_SCHEMA = {
   ingredientId: { type: 'int', required: true, min: 1 },
@@ -49,7 +49,7 @@ class PurchasingService {
     const params = { off: (page - 1) * pageSize, lim: pageSize }; const where = [];
     if (query.supplierId) { where.push('po.SupplierId = @sup'); params.sup = p.int(validateId(query.supplierId)); }
     if (['Ordered', 'Received'].includes(query.status)) { where.push('po.Status = @st'); params.st = query.status; }
-    if (query.q) { where.push('(po.PoNumber LIKE @q OR s.Name LIKE @q)'); params.q = `%${String(query.q).slice(0, 80)}%`; }
+    if (query.q) { where.push("(po.PoNumber LIKE @q ESCAPE '\\' OR s.Name LIKE @q ESCAPE '\\')"); params.q = likeContains(String(query.q).slice(0, 80)); }
     const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const from = 'dbo.PurchaseOrders po JOIN dbo.Suppliers s ON s.SupplierId = po.SupplierId';
     const total = (await this.db.one(`SELECT COUNT(*) AS n FROM ${from} ${w}`, params)).n;

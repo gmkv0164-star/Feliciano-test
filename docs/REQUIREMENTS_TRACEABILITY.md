@@ -44,7 +44,7 @@ These are treated as order fields and plain statuses, not delivery tracking, so 
 |---|---|---|
 | Ingredients and packaging; stock quantity; par level | `Ingredients` (category incl. *packaging*), derived stock from ledger | SQL? |
 | Received / used / adjustment / waste / spoilage | `StockMovements` (signed ledger with DB sign CHECK) | T sign rules via validation, SQL? |
-| Expiry / best-before | `ExpiryDate` on received stock; "Check expiry" flag (lot-level use not tracked — see limitations) | SQL? |
+| Expiry / best-before | `IngredientLots` (migration 003): each receipt is a lot with `ExpiresOn` and its own remaining quantity; stock is used oldest-received first, and the inventory list shows usable, expired and next-expiry quantities per ingredient | SQL? |
 | Automatic deduction | `InventoryService.consumeForOrder` on *Preparing*; refuses with a shortage list; locks ingredient rows | T (called on Preparing), **SQL? concurrency unverified** |
 
 ### §4 Production and kitchen

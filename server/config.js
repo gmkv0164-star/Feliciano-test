@@ -12,6 +12,10 @@ function loadConfig(env = process.env) {
     publicOrigin: publicOrigin || null,
     secureCookies,
     trustProxy: bool(env.TRUST_PROXY, false),
+    // How many reverse proxies you run in front of Node. Each proxy appends the address it saw to
+    // X-Forwarded-For, so the real client is that many entries from the right; anything further
+    // left was written by the client and cannot be trusted. TRUST_PROXY=true alone means one proxy.
+    trustedProxyHops: Math.max(0, parseInt(env.TRUSTED_PROXY_HOPS ?? (bool(env.TRUST_PROXY, false) ? '1' : '0'), 10) || 0),
     cookieName: secureCookies ? '__Host-fts_sid' : 'fts_sid',
     publicDir: path.join(__dirname, '..', 'public'),
     // Uploaded website media, outside public/ and served only through GET /media/:id.

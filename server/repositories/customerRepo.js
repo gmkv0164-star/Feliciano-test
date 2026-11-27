@@ -27,7 +27,7 @@ class CustomerRepo {
     if (!c) return null;
     const stats = await this.db.one(
       `SELECT COUNT(*) AS Orders, ISNULL(AVG(Total), 0) AS AverageOrderValue, MAX(OrderDate) AS LastOrderDate, ISNULL(SUM(Total), 0) AS LifetimeValue
-         FROM dbo.Orders WHERE CustomerId = @id AND CurrentStatus <> 'Pending'`, { id: p.int(customerId) });
+         FROM dbo.Orders WHERE CustomerId = @id AND CurrentStatus NOT IN ('Pending', 'Cancelled', 'Refunded')`, { id: p.int(customerId) });
     const favorites = await this.db.query(
       `SELECT TOP 5 oi.ProductName, SUM(oi.Quantity) AS TotalQuantity, COUNT(DISTINCT oi.OrderId) AS Orders
          FROM dbo.OrderItems oi JOIN dbo.Orders o ON o.OrderId = oi.OrderId WHERE o.CustomerId = @id

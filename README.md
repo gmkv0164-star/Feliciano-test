@@ -318,15 +318,20 @@ Expect small first-run fixes (driver quirks, environment differences) — that i
    ALTER ROLE db_datawriter ADD MEMBER felicianos_app;
    GRANT UPDATE ON OBJECT::dbo.OrderNumberSeq TO felicianos_app;    -- needed for NEXT VALUE FOR
    GRANT UPDATE ON OBJECT::dbo.PurchaseOrderSeq TO felicianos_app;
+   -- The audit log is append-only (trigger TR_AuditLog_AppendOnly, migration 007). Deny it at the
+   -- permission level too, so the runtime login cannot change history even if the trigger is dropped.
+   DENY UPDATE, DELETE, ALTER ON OBJECT::dbo.AuditLog TO felicianos_app;
    ```
    and put that login in `MSSQL_USER` / `MSSQL_PASSWORD` for `npm start` (keep the DDL-capable login only for migrations).
 3. **Environment:** `NODE_ENV=production`, `PUBLIC_ORIGIN=https://your-domain` (required; must be https), `TRUST_PROXY=true`
-   only behind a proxy you control, `MSSQL_ENCRYPT=true`.
+   only behind a proxy you control (set `TRUSTED_PROXY_HOPS` to the number of proxies if there is more than one), `MSSQL_ENCRYPT=true`.
 4. **TLS and proxy:** terminate HTTPS in nginx, IIS (ARR) or Caddy and forward to `http://127.0.0.1:3000`. Cookies are `Secure`
    in production, so the site only works over HTTPS.
 5. **Keep it running:** systemd, PM2 or a Windows service (e.g. NSSM). The process shuts down cleanly on SIGTERM.
 6. **Backups:** schedule SQL Server full + log backups; the audit log lives in the same database.
-7. Multiple instances? Replace the in-memory rate limiter with a shared store first (see `server/http/rateLimit.js`).
+7. Multiple instances? Rate limits are already shared: they are counted in `dbo.RateLimits` (migration 005,
+   `RATE_LIMIT_STORE=sql`, the default), so every instance draws on one allowance. Each instance falls back to its
+   own in-memory limiter only while the database is unreachable.
 
 ## Limitations and assumptions
 

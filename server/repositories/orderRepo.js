@@ -1,5 +1,6 @@
 'use strict';
 const { p } = require('../infra/params');
+const { likeContains } = require('../infra/sqlutil');
 const { toLocalDateKey } = require('../core/dates');
 
 const HEADER_SELECT = `
@@ -26,7 +27,7 @@ class OrderRepo {
 
   async search({ q, status, from, to, customerId, page, pageSize, allowPhoneSearch }) {
     const where = []; const params = { off: (page - 1) * pageSize, lim: pageSize };
-    if (q) { where.push(allowPhoneSearch ? '(o.OrderNo LIKE @q OR c.Name LIKE @q OR c.Phone LIKE @q OR c.Company LIKE @q)' : '(o.OrderNo LIKE @q OR c.Name LIKE @q)'); params.q = `%${q}%`; }
+    if (q) { where.push(allowPhoneSearch ? "(o.OrderNo LIKE @q ESCAPE '\\' OR c.Name LIKE @q ESCAPE '\\' OR c.Phone LIKE @q ESCAPE '\\' OR c.Company LIKE @q ESCAPE '\\')" : "(o.OrderNo LIKE @q ESCAPE '\\' OR c.Name LIKE @q ESCAPE '\\')"); params.q = likeContains(q); }
     if (status) { where.push('o.CurrentStatus = @status'); params.status = status; }
     if (from) { where.push('o.DeliveryAt >= @from'); params.from = p.dt(from); }
     if (to) { where.push('o.DeliveryAt < @to'); params.to = p.dt(to); }

@@ -149,7 +149,7 @@ function authorize(auth, params, method, account) {
  * @param {object} deps
  *  - routes: [{method, path, auth, handler}]
  *  - resolveSession(token) -> Promise<{account, csrf} | null>
- *  - config: { publicOrigin, secureCookies, trustProxy, cookieName, publicDir, apiRateLimit, mediaRateLimit, unreadBodyDrainMs }
+ *  - config: { publicOrigin, secureCookies, trustProxy, trustedProxyHops, cookieName, publicDir, apiRateLimit, mediaRateLimit, unreadBodyDrainMs }
  *  - limiters: { api, media } (each optional; in-process limiters otherwise)
  *  - logger
  *  - media: { open(id) -> { mime, bytes, stream } | null } for GET /media/:id (absent: every id is 404)
@@ -165,7 +165,18 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
   const mediaLimiter = limiters.media || new RateLimiter({ windowMs: 60000, max: config.mediaRateLimit || 3000 });
   const cookieName = config.cookieName || 'fts_sid';
 
-  const clientIp = (req) => (config.trustProxy && req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',')[0].trim() : req.socket.remoteAddress) || 'unknown';
+  // Rate limits key on this, so it must not be something the client can choose. Each trusted proxy
+  // appends one entry on the right; count back that many. The left-most entry is client-supplied.
+  const proxyHops = config.trustedProxyHops ?? (config.trustProxy ? 1 : 0);
+  const clientIp = (req) => {
+    const xff = req.headers['x-forwarded-for'];
+    if (proxyHops > 0 && xff) {
+      const chain = String(xff).split(',').map((s) => s.trim()).filter(Boolean);
+      const ip = chain.length >= proxyHops ? chain[chain.length - proxyHops] : chain[0];
+      if (ip) return ip.slice(0, 64);
+    }
+    return req.socket.remoteAddress || 'unknown';
+  };
 
   function send(res, status, body, extraHeaders = {}) {
     const payload = body === undefined ? '' : JSON.stringify(body);

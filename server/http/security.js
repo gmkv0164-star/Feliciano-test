@@ -37,12 +37,15 @@ function originAllowed(req, allowedOrigin) {
 }
 
 function parseCookies(header) {
-  const out = {};
+  const out = Object.create(null); // no prototype, so a cookie named __proto__ is just a name
   if (!header) return out;
-  for (const part of header.split(';')) {
+  for (const part of String(header).split(';')) {
     const i = part.indexOf('=');
     if (i < 0) continue;
-    out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    const name = part.slice(0, i).trim();
+    let value;
+    try { value = decodeURIComponent(part.slice(i + 1).trim()); } catch { continue; } // a broken cookie is skipped, never fatal
+    if (name && !Object.hasOwn(out, name)) out[name] = value; // first one wins, as browsers send the most specific first
   }
   return out;
 }

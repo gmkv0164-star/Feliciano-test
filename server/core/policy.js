@@ -35,4 +35,24 @@ function redactOrder(row, role) {
   return out;
 }
 
-module.exports = { can, assertCan, capabilitiesFor, redactOrder, ACTION_BY_METHOD };
+// Allow-list: a customer sees only these. A new column added to the order query stays hidden
+// until someone decides, here, that customers may see it.
+const CUSTOMER_ORDER_FIELDS = Object.freeze([
+  'OrderId', 'OrderNo', 'OrderDate', 'DeliveryAt', 'DeliveryAddress', 'SpecialInstructions', 'PaymentMethod',
+  'CurrentStatus', 'Subtotal', 'Total', 'AmountPaid', 'Balance', 'PaymentStatus',
+  'CustomerName', 'CustomerPhone', 'CustomerCompany', 'OrderType', 'TotalUnits', 'TeamOrderId',
+]);
+const CUSTOMER_ITEM_FIELDS = Object.freeze(['OrderItemId', 'VariantId', 'ProductName', 'VariantLabel', 'Pax', 'UnitPrice', 'Quantity', 'LineTotal', 'Customization']);
+const CUSTOMER_EVENT_FIELDS = Object.freeze(['Status', 'Note', 'CreatedAt']);
+const CUSTOMER_PAYMENT_FIELDS = Object.freeze(['Amount', 'Method', 'Reference', 'CreatedAt']);
+const pick = (row, keys) => Object.fromEntries(keys.filter((k) => Object.hasOwn(row, k)).map((k) => [k, row[k]]));
+function customerOrderView(row) {
+  if (!row) return row;
+  const out = pick(row, CUSTOMER_ORDER_FIELDS);
+  if (Array.isArray(row.items)) out.items = row.items.map((i) => pick(i, CUSTOMER_ITEM_FIELDS));
+  if (Array.isArray(row.events)) out.events = row.events.map((e) => pick(e, CUSTOMER_EVENT_FIELDS));
+  if (Array.isArray(row.payments)) out.payments = row.payments.map((x) => pick(x, CUSTOMER_PAYMENT_FIELDS));
+  return out;
+}
+
+module.exports = { can, assertCan, capabilitiesFor, redactOrder, customerOrderView, ACTION_BY_METHOD };

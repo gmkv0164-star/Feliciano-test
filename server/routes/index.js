@@ -6,6 +6,7 @@
 const { resources } = require('../core/resources');
 const { ACTION_BY_METHOD, capabilitiesFor, can } = require('../core/policy');
 const { notFound } = require('../core/errors');
+const { validateId } = require('../core/validate');
 const C = require('../core/constants');
 const { familyOf, MEDIA_LIMITS } = require('../services/mediaFormat');
 const { MEDIA_TYPES } = require('../services/mediaService');
@@ -155,7 +156,7 @@ function buildRoutes(s) {
   add('POST', '/api/m/purchase-orders/:id/receive', R('purchaseReceipts', 'create'), async (ctx) => created(await s.purchasing.receive(ctx.actor, ctx.params.id, ctx.ip)));
 
   // Customers (database view with order history) and products with price options
-  add('GET', '/api/m/customers/:id/profile', R('customers', 'view'), async (ctx) => (await s.customers.profile(Number(ctx.params.id))) || Promise.reject(notFound()));
+  add('GET', '/api/m/customers/:id/profile', R('customers', 'view'), async (ctx) => (await s.customers.profile(validateId(ctx.params.id))) || Promise.reject(notFound()));
   add('POST', '/api/m/products', R('products', 'create'), async (ctx) => created(await s.catalog.createProduct(ctx.actor, ctx.body, ctx.ip)));
 
   // Supplier requote: what a price change does to every margin, then applying it.

@@ -6,4 +6,11 @@ function inList(prefix, ids) {
   return { sql: names.length ? names.join(', ') : 'NULL', params };
 }
 const paging = (q, maxSize = 100) => ({ page: Math.max(1, parseInt(q.page, 10) || 1), pageSize: Math.min(maxSize, Math.max(1, parseInt(q.pageSize, 10) || 25)) });
-module.exports = { inList, paging };
+/**
+ * Wraps search text for `col LIKE @q ESCAPE '\'` so %, _, [ and \ typed by a user match themselves
+ * instead of acting as wildcards. Always pair it with ESCAPE '\' in the SQL.
+ */
+const escapeLike = (s) => String(s).replace(/[\\%_[]/g, (c) => `\\${c}`);
+const likeContains = (s) => `%${escapeLike(s)}%`;
+const likePrefix = (s) => `${escapeLike(s)}%`;
+module.exports = { inList, paging, escapeLike, likeContains, likePrefix };
