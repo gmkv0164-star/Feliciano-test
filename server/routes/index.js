@@ -84,6 +84,10 @@ function buildRoutes(s) {
   // and ':id' would otherwise capture the literal word 'labor-pending' and fail validation.
   // Labour actually spent on an order. Recorded after the job, and it replaces the per-pax
   // estimate for that order in Sales & profit rather than adding to it.
+  // Bookings per delivery day for the order calendar. Literal path, so it sits above ':id' too.
+  // Anyone who may see orders may see the calendar; peso totals are added only for roles that
+  // may see reports, decided inside the service.
+  add('GET', '/api/m/orders/calendar', R('orders', 'view'), (ctx) => s.schedule.calendar(ctx.actor, ctx.query.month));
   add('GET', '/api/m/orders/labor-pending', R('orderLabor', 'view'), (ctx) => s.orders.laborPending(ctx.query));
   add('GET', '/api/m/orders/:id', R('orders', 'view'), (ctx) => s.orders.get(ctx.actor, ctx.params.id));
   add('PATCH', '/api/m/orders/:id', R('orders', 'update'), (ctx) => s.orders.edit(ctx.actor, ctx.params.id, ctx.body, ctx.ip));
@@ -147,6 +151,10 @@ function buildRoutes(s) {
   add('GET', '/api/m/production', R('production', 'view'), (ctx) => s.production.plan(ctx.query.date));
   // Look-ahead across the coming days (includes Pending orders, shown apart). Same permission as the sheet.
   add('GET', '/api/m/production/upcoming', R('production', 'view'), (ctx) => s.production.upcoming(ctx.query.days));
+  // Kitchen board: one day's orders grouped by status. Reading it is production:view (staff
+  // included, redacted). Moving a ticket uses the existing /orders/:id/events route, which is
+  // orderEvents:create - admin and superadmin - so the board adds no new way to change data.
+  add('GET', '/api/m/production/board', R('production', 'view'), (ctx) => s.schedule.board(ctx.actor, ctx.query.date));
 
   // Purchasing
   add('GET', '/api/m/purchasing/suggestions', R('purchaseOrders', 'view'), (ctx) => s.purchasing.suggestions(ctx.query.days));
@@ -169,6 +177,8 @@ function buildRoutes(s) {
 
   // Reports
   add('GET', '/api/m/reports/summary', R('reports', 'view'), (ctx) => s.reports.summary(ctx.query));
+  // Recipe (expected) ingredient use against waste, spoilage and stock-count gaps. Cost data, so reports:view.
+  add('GET', '/api/m/reports/food-variance', R('reports', 'view'), (ctx) => s.variance.report(ctx.query));
 
   // Accounts (superadmin only)
   add('GET', '/api/m/accounts', R('accounts', 'view'), (ctx) => s.accounts.list(ctx.actor, ctx.query));

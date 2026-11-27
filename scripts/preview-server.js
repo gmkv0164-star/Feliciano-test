@@ -83,9 +83,13 @@ const lists = {
 };
 const filterRows = (rows, q, keys) => (q.q ? rows.filter((r) => keys.some((k) => String(r[k] ?? '').toLowerCase().includes(String(q.q).toLowerCase()))) : rows);
 
+// Daily party-tray limit for the preview (a real install reads it from dbo.AppSettings; 0 = no limit).
+let previewMaxTrays = 12;
 const services = {
   catalog: { publicMenu: async () => ({ ...menu(), site: { phone: '+63-9498702435', address: 'President St. Novaliches Q.C.', minLeadHours: 24 } }), createProduct: async () => ({ ProductId: 99 }) },
-  settings: { publicInfo: async () => ({ phone: '+63-9498702435', address: 'President St. Novaliches Q.C.', minLeadHours: 24 }), all: async () => ({ 'orders.min_lead_hours': '24', 'reports.low_margin_percent': '30', 'business.contact_phone': '+63-9498702435', 'business.address': 'President St. Novaliches Q.C.' }), set: async () => ({}) },
+  settings: { publicInfo: async () => ({ phone: '+63-9498702435', address: 'President St. Novaliches Q.C.', minLeadHours: 24 }), all: async () => ({ 'orders.min_lead_hours': '24', 'orders.max_trays_per_day': String(previewMaxTrays), 'reports.low_margin_percent': '30', 'business.contact_phone': '+63-9498702435', 'business.address': 'President St. Novaliches Q.C.' }),
+    // The daily tray limit is kept so the Order calendar reacts when a superadmin changes it in the preview.
+    set: async (actor, key, body) => { if (key === 'orders.max_trays_per_day') { const n = Number(body && body.value); if (!Number.isInteger(n) || n < 0 || n > 1000) throw validation({ value: 'Must be a whole number from 0 to 1000.' }); previewMaxTrays = n; } return {}; } },
   auth: {
     login: async ({ loginId, password }) => { const a = accounts.find((x) => x.LoginId === String(loginId).toLowerCase()); if (!a || password !== PASSWORD) throw new AppError(401, 'INVALID_CREDENTIALS', 'Login ID or password is incorrect, or the account is temporarily locked.'); const s = newSession(a); return { session: s, account: pub(a, s.csrf) }; },
     registerCustomer: async (b) => { if (!b.name || !b.password || b.password.length < 12) throw validation({ password: 'Use at least 12 characters.' }); const a = { AccountId: 50 + accounts.length, LoginId: `customer.${b.name.toLowerCase().replace(/[^a-z]/g, '')}1234@gmail.com`, DisplayName: b.name, Role: 'customer', IsActive: true, MustChangePassword: false }; accounts.push(a); const s = newSession(a); return { session: s, account: pub(a, s.csrf) }; },
@@ -131,6 +135,45 @@ const services = {
     create: async (def, b) => ({ ...b }), update: async (def, id, b) => ({ ...b }), remove: async () => ({ deleted: true }),
   },
 };
+
+// Order calendar, kitchen board and food cost variance run the REAL pure functions over the fake orders above.
+{
+  const { buildCalendar, buildVariance, isMonthKey, isDateKey } = require('../server/services/scheduleMath');
+  const { can } = require('../server/core/policy');
+  const localKey = (d) => new Date(new Date(d).getTime() + 8 * 3600000).toISOString().slice(0, 10);
+  const trayCount = (o) => o.items.reduce((n, i) => n + (i.Pax > 1 ? i.Quantity : 0), 0);
+  services.schedule = {
+    calendar: async (actor, m) => {
+      const todayKey = localKey(Date.now()); const month = isMonthKey(m) ? m : todayKey.slice(0, 7);
+      const byDay = new Map();
+      for (const o of orders.map(withTotals).filter((x) => !['Cancelled', 'Refunded'].includes(x.CurrentStatus))) {
+        const k = localKey(o.DeliveryAt); if (k.slice(0, 7) !== month) continue;
+        const r = byDay.get(k) || { Day: k, Orders: 0, Pending: 0, Trays: 0, MealPacks: 0, Sales: 0 };
+        r.Orders += 1; r.Pending += o.CurrentStatus === 'Pending' ? 1 : 0; r.Trays += trayCount(o); r.MealPacks += o.items.reduce((n, i) => n + (i.Pax === 1 ? i.Quantity : 0), 0); r.Sales += o.Total;
+        byDay.set(k, r);
+      }
+      return buildCalendar({ month, rows: [...byDay.values()], max: previewMaxTrays, todayKey, showMoney: can(actor.Role, 'reports', 'view') });
+    },
+    board: async (actor, d) => {
+      const date = isDateKey(d) ? d : localKey(Date.now());
+      const rows = orders.map(withTotals).filter((o) => localKey(o.DeliveryAt) === date && !['Cancelled', 'Refunded'].includes(o.CurrentStatus)).map((o) => redactOrder(o, actor.Role));
+      return { date, today: localKey(Date.now()), statuses: ORDER_STATUSES, pending: rows.filter((o) => o.CurrentStatus === 'Pending').length, orders: rows };
+    },
+  };
+  services.variance = {
+    report: async (q) => {
+      const today = localKey(Date.now());
+      const r = buildVariance([
+        { IngredientId: 1, Name: 'Chicken breast fillet', Category: 'poultry', BaseUnit: 'g', UsedQty: 61400, UsedValue: 15964, WasteQty: 1800, WasteValue: 468, CountAdjQty: -3700, CountAdjValue: -962 },
+        { IngredientId: 2, Name: 'Teriyaki sauce', Category: 'sauce', BaseUnit: 'ml', UsedQty: 9400, UsedValue: 1128, CountAdjQty: 300, CountAdjValue: 36 },
+        { IngredientId: 3, Name: 'Jasmine rice', Category: 'rice', BaseUnit: 'g', UsedQty: 72000, UsedValue: 3888, WasteQty: 1100, WasteValue: 59.4 },
+        { IngredientId: 6, Name: 'Garlic', Category: 'vegetable', BaseUnit: 'g', UsedQty: 4800, UsedValue: 672, SpoilageQty: 600, SpoilageValue: 84, CountAdjQty: -200, CountAdjValue: -28 },
+        { IngredientId: 5, Name: 'Aluminum tray, large', Category: 'packaging', BaseUnit: 'pc', UsedQty: 44, UsedValue: 1232, WasteQty: 3, WasteValue: 84 },
+      ]);
+      return { from: isDateKey(q.from) ? q.from : today, to: isDateKey(q.to) ? q.to : today, sales: 118400, ...r };
+    },
+  };
+}
 
 // The website content runs on the real service over the in-memory repository, so the editor and the public site behave as they do in production.
 // The media library shares the same memory database: an uploaded item is what publish validation and usage see.

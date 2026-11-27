@@ -6,6 +6,9 @@ import timeMachine from './timeMachine.js';
 import media from './media.js';
 import orders from './orders.js';
 import production from './production.js';
+import orderCalendar from './orderCalendar.js';
+import kitchenBoard from './kitchenBoard.js';
+import foodVariance from './foodVariance.js';
 import inventory from './inventory.js';
 import units from './units.js';
 import weeklyMenu from './weeklyMenu.js';
@@ -19,4 +22,4 @@ import settings from './settings.js';
 import audit from './audit.js';
 import { categories, ingredients, suppliers, supplierItems, customers, expenses } from './crud.js';
 
-export const MODULES = [dashboard, website, pages, content, media, appearance, seo, timeMachine, orders, teamOrders, weeklyMenu, production, inventory, products, categories, ingredients, units, recipes, purchasing, suppliers, supplierItems, customers, expenses, reports, accounts, settings, audit];
+export const MODULES = [dashboard, website, pages, content, media, appearance, seo, timeMachine, orders, orderCalendar, kitchenBoard, teamOrders, weeklyMenu, production, inventory, products, categories, ingredients, units, recipes, purchasing, suppliers, supplierItems, customers, expenses, reports, foodVariance, accounts, settings, audit];

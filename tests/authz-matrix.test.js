@@ -55,6 +55,8 @@ const expectations = [
   ['customer', 'GET', '/api/m/orders', 403], ['customer', 'GET', '/api/m/suppliers', 403], ['customer', 'GET', '/api/m/accounts', 403],
   ['customer', 'GET', '/api/m/meta', 403], ['customer', 'GET', '/api/me/orders', 200], ['customer', 'POST', '/api/me/orders', 201],
   ['staff', 'GET', '/api/m/orders', 200], ['staff', 'GET', '/api/m/production', 200], ['staff', 'GET', '/api/m/inventory', 200],
+  ['staff', 'GET', '/api/m/orders/calendar', 200], ['staff', 'GET', '/api/m/production/board', 200], ['staff', 'GET', '/api/m/reports/food-variance', 403],
+  ['admin', 'GET', '/api/m/reports/food-variance', 200], ['customer', 'GET', '/api/m/production/board', 403], ['customer', 'GET', '/api/m/orders/calendar', 403],
   ['staff', 'GET', '/api/m/suppliers', 403], ['staff', 'GET', '/api/m/customers', 403], ['staff', 'GET', '/api/m/reports/summary', 403],
   ['staff', 'GET', '/api/m/recipes/costing', 403], ['staff', 'GET', '/api/m/purchase-orders', 403], ['staff', 'GET', '/api/m/accounts', 403],
   ['staff', 'GET', '/api/m/ingredients', 403], ['staff', 'GET', '/api/m/stock-movements', 403], ['staff', 'GET', '/api/m/audit', 403],

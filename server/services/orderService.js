@@ -58,7 +58,7 @@ function parseItems(raw) {
 }
 
 class OrderService {
-  constructor({ db, orders, inventory, settings, audit }) { Object.assign(this, { db, orders, inventory, settings, audit }); }
+  constructor({ db, orders, inventory, settings, audit, schedule }) { Object.assign(this, { db, orders, inventory, settings, audit, schedule }); }
 
   /**
    * Prices, totals and minimums are ALWAYS computed here from database rows.
@@ -67,7 +67,7 @@ class OrderService {
   async _priceLines(t, items) {
     const l = inList('v', items.map((i) => i.variantId));
     const rows = await t.query(
-      `SELECT v.VariantId, v.Label, v.Pax, v.Price, p.ProductId, p.Name AS ProductName, p.MinQuantity
+      `SELECT v.VariantId, v.Label, v.Pax, v.Price, p.ProductId, p.Name AS ProductName, p.MinQuantity, c.Kind AS CategoryKind
          FROM dbo.ProductVariants v JOIN dbo.Products p ON p.ProductId = v.ProductId JOIN dbo.Categories c ON c.CategoryId = p.CategoryId
         WHERE v.VariantId IN (${l.sql}) AND v.IsActive = 1 AND p.IsActive = 1 AND c.IsActive = 1`, l.params);
     const byId = new Map(rows.map((r) => [r.VariantId, r]));
@@ -76,7 +76,7 @@ class OrderService {
       const v = byId.get(it.variantId);
       if (!v) throw validation({ items: `Item ${it.variantId} is not available.` });
       perProduct.set(v.ProductId, { name: v.ProductName, min: v.MinQuantity, qty: (perProduct.get(v.ProductId)?.qty || 0) + it.quantity });
-      return { variantId: v.VariantId, productName: v.ProductName, variantLabel: v.Label, pax: v.Pax, unitPrice: Number(v.Price), quantity: it.quantity, lineTotal: lineTotal(Number(v.Price), it.quantity), customization: it.customization ?? null };
+      return { variantId: v.VariantId, productName: v.ProductName, variantLabel: v.Label, pax: v.Pax, unitPrice: Number(v.Price), quantity: it.quantity, lineTotal: lineTotal(Number(v.Price), it.quantity), customization: it.customization ?? null, kind: v.CategoryKind };
     });
     for (const x of perProduct.values()) if (x.qty < x.min) throw validation({ items: `${x.name} needs a minimum of ${x.min}.` });
     return { lines, total: sumMoney(lines.map((x) => x.lineTotal)) };
@@ -136,9 +136,17 @@ class OrderService {
     // reprices new orders without restating this one. The same reason a lot keeps the price it
     // was bought at: a report that has been read must not change underneath you.
     const laborRatePerPax = this.settings ? await this.settings.getDecimal('labor.cost_per_pax') : 0;
+    // The daily party-tray limit applies to a customer's own online checkout only. A team week
+    // is reviewed by the office before it is confirmed, and a manual order is the office's own
+    // decision; both still show on the order calendar, so an overbooked day is visible.
+    const maxTrays = o.source === 'online' && !o.teamOrderId && this.schedule ? await this.schedule.maxTraysPerDay() : 0;
     const id = await this.db.tx(async (t) => {
       if (!(await t.one('SELECT 1 AS x FROM dbo.Customers WHERE CustomerId = @c', { c: p.int(o.customerId) }))) throw validation({ customerId: 'Customer does not exist.' });
       const { lines, total } = await this._priceLines(t, items);
+      if (maxTrays) {
+        const trays = lines.reduce((n, l) => n + (l.kind === 'tray' ? l.quantity : 0), 0);
+        await this.schedule.assertRoom(t, o.deliveryAt, trays, maxTrays);
+      }
       const r = await this.orders.insert(t, { ...o, lines, total, laborRatePerPax, createdBy: actor.AccountId });
       if (clearCart) await t.query('DELETE ci FROM dbo.CartItems ci JOIN dbo.Carts c ON c.CartId = ci.CartId WHERE c.AccountId = @a', { a: p.int(actor.AccountId) });
       await this.audit.record(t, { actor, action: o.source === 'online' ? 'order.place' : 'order.create', entityType: 'orders', entityId: r.OrderId, summary: { orderNo: r.OrderNo, total, lines: lines.length }, ip });

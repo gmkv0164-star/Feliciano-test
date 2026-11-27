@@ -5,6 +5,8 @@ import { section } from '../common.js';
 
 const LABELS = {
   'orders.min_lead_hours': ['Minimum notice for online orders (hours)', 'number'],
+  // 0 = no limit. Also editable from the Order calendar, next to the days it affects.
+  'orders.max_trays_per_day': ['Max party trays per delivery day (0 = no limit)', 'number'],
   'reports.low_margin_percent': ['Low-margin threshold (%)', 'number'],
   // One rate for every product. It is stamped onto each order when it is placed, so
   // changing it reprices new orders without restating any that already exist.

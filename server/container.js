@@ -28,6 +28,8 @@ const { ReportService } = require('./services/reportService');
 const { SupplierSyncService } = require('./services/supplierSyncService');
 const { WeeklyMenuService } = require('./services/weeklyMenuService');
 const { TeamOrderService } = require('./services/teamOrderService');
+const { ScheduleService } = require('./services/scheduleService');
+const { FoodVarianceService } = require('./services/foodVarianceService');
 const { SiteService } = require('./services/siteService');
 const { siteRepo } = require('./repositories/siteRepo');
 const { MediaService } = require('./services/mediaService');
@@ -58,7 +60,9 @@ function buildContainer(config) {
   const auth = new AuthService({ db, accounts, customers, sessions, audit, hasher, accountService, limiters });
   const recipes = new RecipeService({ db, recipes: recipeRepo, lots: lotRepo, audit, settings });
   const inventory = new InventoryService({ db, recipes: recipeRepo, lots: lotRepo, audit });
-  const orders = new OrderService({ db, orders: orderRepo, inventory, settings, audit });
+  // The schedule reads the daily tray limit, and the order service asks it whether a day has room.
+  const schedule = new ScheduleService({ db, settings });
+  const orders = new OrderService({ db, orders: orderRepo, inventory, settings, audit, schedule });
   // A team order books ordinary orders through the order service, so it is built after it and
   // handed to the portal: a coordinator submits their own week, the office submits one for them.
   const team = new TeamOrderService({ db, orders: orderRepo, orderService: orders, audit });
@@ -72,6 +76,8 @@ function buildContainer(config) {
     production: new ProductionService({ db, recipes: recipeRepo, lots: lotRepo }),
     purchasing: new PurchasingService({ db, recipes: recipeRepo, lots: lotRepo, audit }),
     team,
+    schedule,
+    variance: new FoodVarianceService({ db }),
     weeklyMenu: new WeeklyMenuService({ db, audit }),
     site,
     media,

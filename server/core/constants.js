@@ -26,6 +26,11 @@ const UNITS = Object.freeze(['g', 'ml', 'pc']);
 const EXPENSE_CATEGORIES = Object.freeze(['labor', 'gas', 'electricity', 'rent', 'other']);
 const SETTING_KEYS = Object.freeze({
   'orders.min_lead_hours': { type: 'int', min: 0, max: 720, default: '24' },
+  // How many party trays the kitchen can take for one delivery day. 0 means no limit, which is
+  // how the shop worked before this setting existed, so adding it changes nothing until a
+  // superadmin chooses a number. Only online checkouts are refused when a day is full: an order
+  // the office records by hand is a decision someone made knowingly, and the calendar shows it.
+  'orders.max_trays_per_day': { type: 'int', min: 0, max: 1000, default: '0' },
   // One business-wide labour rate, replacing the per-recipe LaborCostPerServing column.
   // Superadmin-only like every setting, because changing it moves the margin on every product.
   // The rate is stamped onto each order when it is created, so raising it never restates an
