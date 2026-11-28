@@ -2,6 +2,18 @@
 const path = require('node:path');
 const bool = (v, d) => (v === undefined ? d : String(v).toLowerCase() === 'true');
 
+// 'strict' is TDS 8.0: TLS is negotiated before any SQL Server traffic, like HTTPS. Azure SQL supports
+// it, and it is the mode that works from hosts that only allow modern TLS handshakes (e.g. Vercel).
+// Azure hosts default to strict; set MSSQL_ENCRYPT=tds7 to force the older in-protocol encryption.
+function encryptMode(env) {
+  const v = String(env.MSSQL_ENCRYPT ?? '').trim().toLowerCase();
+  if (v === 'strict') return 'strict';
+  if (v === 'false') return false;
+  if (v === 'tds7') return true;
+  if (/\.database\.windows\.net$/i.test(String(env.MSSQL_SERVER || '').trim())) return 'strict';
+  return true;
+}
+
 function loadConfig(env = process.env) {
   const production = env.NODE_ENV === 'production';
   // On Vercel, fall back to the project's production domain when PUBLIC_ORIGIN is not set.
@@ -36,12 +48,12 @@ function loadConfig(env = process.env) {
       : null,
     identifier: { strategy: env.IDENTIFIER_STRATEGY || 'gmail_style', domain: env.IDENTIFIER_DOMAIN || 'gmail.com' },
     mssql: {
-      server: env.MSSQL_SERVER || 'localhost',
+      server: (env.MSSQL_SERVER || 'localhost').trim(),
       port: Number(env.MSSQL_PORT || 1433),
       database: env.MSSQL_DATABASE || 'FelicianoTrays',
       user: env.MSSQL_USER,
       password: env.MSSQL_PASSWORD,
-      options: { encrypt: bool(env.MSSQL_ENCRYPT, true), trustServerCertificate: bool(env.MSSQL_TRUST_SERVER_CERT, false), enableArithAbort: true },
+      options: { encrypt: encryptMode(env), trustServerCertificate: bool(env.MSSQL_TRUST_SERVER_CERT, false), enableArithAbort: true },
       // Azure SQL serverless can take 30+ seconds to wake from auto-pause.
       connectionTimeout: 45000,
       pool: { max: 10, min: 0, idleTimeoutMillis: 30000 },

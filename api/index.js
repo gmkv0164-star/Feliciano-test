@@ -26,7 +26,7 @@ module.exports = async (req, res) => {
     const handler = await init();
     return handler(req, res);
   } catch (e) {
-    console.error('Startup failed:', e.message);
+    console.error('Startup failed:', e.message, '| code:', e.code || '-', '| cause:', (e.originalError && e.originalError.message) || (e.cause && e.cause.message) || '-');
     // Names only, never values: shows which settings this deployment actually received.
     const seen = Object.keys(process.env).filter((k) => /MSSQL|NODE_ENV|PUBLIC_ORIGIN/i.test(k)).map((k) => `${k}${process.env[k] ? '' : ' (empty)'}`);
     console.error('Env vars present:', seen.join(', ') || 'none', '| VERCEL_ENV:', process.env.VERCEL_ENV);
