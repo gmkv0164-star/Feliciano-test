@@ -4,18 +4,20 @@ const bool = (v, d) => (v === undefined ? d : String(v).toLowerCase() === 'true'
 
 function loadConfig(env = process.env) {
   const production = env.NODE_ENV === 'production';
-  const publicOrigin = (env.PUBLIC_ORIGIN || '').replace(/\/$/, '');
+  // On Vercel, fall back to the project's production domain when PUBLIC_ORIGIN is not set.
+  const vercelOrigin = env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : '';
+  const publicOrigin = (env.PUBLIC_ORIGIN || vercelOrigin).replace(/\/$/, '');
   const secureCookies = production || publicOrigin.startsWith('https://');
   const cfg = {
     production,
     port: Number(env.PORT || 3000),
     publicOrigin: publicOrigin || null,
     secureCookies,
-    trustProxy: bool(env.TRUST_PROXY, false),
+    trustProxy: bool(env.TRUST_PROXY, Boolean(env.VERCEL)),
     // How many reverse proxies you run in front of Node. Each proxy appends the address it saw to
     // X-Forwarded-For, so the real client is that many entries from the right; anything further
     // left was written by the client and cannot be trusted. TRUST_PROXY=true alone means one proxy.
-    trustedProxyHops: Math.max(0, parseInt(env.TRUSTED_PROXY_HOPS ?? (bool(env.TRUST_PROXY, false) ? '1' : '0'), 10) || 0),
+    trustedProxyHops: Math.max(0, parseInt(env.TRUSTED_PROXY_HOPS ?? (bool(env.TRUST_PROXY, Boolean(env.VERCEL)) ? '1' : '0'), 10) || 0),
     cookieName: secureCookies ? '__Host-fts_sid' : 'fts_sid',
     publicDir: path.join(__dirname, '..', 'public'),
     // Uploaded website media, outside public/ and served only through GET /media/:id.
