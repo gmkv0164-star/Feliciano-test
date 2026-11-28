@@ -4,9 +4,21 @@ const { AppError, conflict, validation } = require('../core/errors');
 const { p } = require('./params');
 
 let pool;
+let connecting;
 async function connect(config) {
-  if (!pool) { pool = new sql.ConnectionPool(config); pool.on('error', (e) => console.error('SQL pool error:', e.message)); await pool.connect(); }
-  return pool;
+  // A pool that failed to connect, or that was closed, is thrown away and rebuilt. Without this a
+  // single failed first attempt (e.g. Azure SQL waking from auto-pause) left a dead pool behind,
+  // and every later request failed with "Connection is closed".
+  if (pool && pool.connected) return pool;
+  if (connecting) return connecting;
+  const p = new sql.ConnectionPool(config);
+  p.on('error', (e) => console.error('SQL pool error:', e.message));
+  pool = p;
+  connecting = p.connect()
+    .then(() => p)
+    .catch((e) => { if (pool === p) pool = undefined; try { p.close(); } catch { /* already closed */ } throw e; })
+    .finally(() => { connecting = undefined; });
+  return connecting;
 }
 async function close() { if (pool) { await pool.close(); pool = undefined; } }
 

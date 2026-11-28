@@ -42,6 +42,8 @@ function loadConfig(env = process.env) {
       user: env.MSSQL_USER,
       password: env.MSSQL_PASSWORD,
       options: { encrypt: bool(env.MSSQL_ENCRYPT, true), trustServerCertificate: bool(env.MSSQL_TRUST_SERVER_CERT, false), enableArithAbort: true },
+      // Azure SQL serverless can take 30+ seconds to wake from auto-pause.
+      connectionTimeout: 45000,
       pool: { max: 10, min: 0, idleTimeoutMillis: 30000 },
     },
   };
