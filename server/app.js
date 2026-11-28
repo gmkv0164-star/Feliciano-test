@@ -254,7 +254,7 @@ function createApp({ routes, resolveSession, config, logger = console, limiters 
     const jsonCap = route.opts.maxJsonBytes || MAX_BODY;
     if (!rawSpec && jsonCap > DRAIN_MIN) state.drainCap = jsonCap;
 
-    if (UNSAFE.has(req.method) && !originAllowed(req, config.publicOrigin)) throw forbidden('Cross-site request blocked.');
+    if (UNSAFE.has(req.method) && !originAllowed(req, config.allowedOrigins || config.publicOrigin)) throw forbidden('Cross-site request blocked.');
 
     const token = parseCookies(req.headers.cookie)[cookieName];
     const session = token ? await resolveSession(token) : null;

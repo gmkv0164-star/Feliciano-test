@@ -32,8 +32,9 @@ function originAllowed(req, allowedOrigin) {
   const origin = req.headers.origin;
   if (!origin) return true; // non-browser clients (CSRF needs a browser); CSRF token still required when a session exists
   const host = req.headers.host;
-  if (allowedOrigin && origin === allowedOrigin) return true;
-  try { return new URL(origin).host === host && !allowedOrigin; } catch { return false; }
+  const allowed = (Array.isArray(allowedOrigin) ? allowedOrigin : [allowedOrigin]).filter(Boolean);
+  if (allowed.includes(origin)) return true;
+  try { return new URL(origin).host === host && allowed.length === 0; } catch { return false; }
 }
 
 function parseCookies(header) {

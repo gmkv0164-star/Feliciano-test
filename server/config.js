@@ -18,12 +18,16 @@ function loadConfig(env = process.env) {
   const production = env.NODE_ENV === 'production';
   // On Vercel, fall back to the project's production domain when PUBLIC_ORIGIN is not set.
   const vercelOrigin = env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : '';
-  const publicOrigin = (env.PUBLIC_ORIGIN || vercelOrigin).replace(/\/$/, '');
+  const publicOrigin = (String(env.PUBLIC_ORIGIN || '').trim() || vercelOrigin).replace(/\/+$/, '');
+  // Browsers may also reach a Vercel deployment by its own URL or its branch URL; accept those too.
+  const allowedOrigins = [...new Set([publicOrigin, vercelOrigin,
+    env.VERCEL_BRANCH_URL && `https://${env.VERCEL_BRANCH_URL}`, env.VERCEL_URL && `https://${env.VERCEL_URL}`].filter(Boolean))];
   const secureCookies = production || publicOrigin.startsWith('https://');
   const cfg = {
     production,
     port: Number(env.PORT || 3000),
     publicOrigin: publicOrigin || null,
+    allowedOrigins: allowedOrigins.length ? allowedOrigins : null,
     secureCookies,
     trustProxy: bool(env.TRUST_PROXY, Boolean(env.VERCEL)),
     // How many reverse proxies you run in front of Node. Each proxy appends the address it saw to
